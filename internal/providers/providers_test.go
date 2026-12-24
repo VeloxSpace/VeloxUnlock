@@ -13,20 +13,20 @@ import (
 
 func TestProbeCountsAndPresetValidation(t *testing.T) {
 	all, err := SelectProbes("all")
-	if err != nil || len(all) != 58 {
-		t.Fatalf("expected 58 probes, got %d err=%v", len(all), err)
+	if err != nil || len(all) != 78 {
+		t.Fatalf("expected 78 probes, got %d err=%v", len(all), err)
 	}
 	ai, err := SelectProbes("ai")
-	if err != nil || len(ai) != 16 {
-		t.Fatalf("expected 16 ai probes, got %d err=%v", len(ai), err)
+	if err != nil || len(ai) != 20 {
+		t.Fatalf("expected 20 ai probes, got %d err=%v", len(ai), err)
 	}
 	gl, err := SelectProbes("global")
-	if err != nil || len(gl) != 22 {
-		t.Fatalf("expected 22 global probes, got %d err=%v", len(gl), err)
+	if err != nil || len(gl) != 35 {
+		t.Fatalf("expected 35 global probes, got %d err=%v", len(gl), err)
 	}
 	ap, err := SelectProbes("asia")
-	if err != nil || len(ap) != 20 {
-		t.Fatalf("expected 20 asia probes, got %d err=%v", len(ap), err)
+	if err != nil || len(ap) != 23 {
+		t.Fatalf("expected 23 asia probes, got %d err=%v", len(ap), err)
 	}
 	jp, err := SelectProbes("jp")
 	if err != nil || len(jp) < 6 {

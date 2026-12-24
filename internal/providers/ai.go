@@ -221,13 +221,35 @@ func EvalClaude(traceResp, webResp, apiResp *core.Response) core.Result {
 	return res
 }
 
-// EvalGemini classifies Google Gemini using alpha-3 region extraction and API check.
+// EvalGemini classifies Google Gemini. The generativelanguage API location
+// verdict outranks the web page: a 200 web page with an extracted region code
+// false-positives on IPs Google geo-shifts (RN direct showed UNLOCK[US] while
+// Gemini was actually unavailable). API_KEY_INVALID = location allowed;
+// "user location is not supported" = geo-blocked.
 func EvalGemini(webResp, apiResp *core.Response) core.Result {
 	res := core.Result{ID: "gemini", Group: "ai", Name: "Google Gemini"}
+
+	apiState := "err"
+	if apiResp != nil {
+		if strings.Contains(strings.ToLower(apiResp.Body), "user location is not supported") {
+			apiState = "region"
+		} else if (apiResp.Status == 400 || apiResp.Status == 403) && reGeminiAPIKey.MatchString(apiResp.Body) {
+			apiState = "ok"
+		}
+	}
+
 	if webResp == nil {
-		res.Status, res.Confidence, res.Detail = core.StatusError, core.ConfidenceLow, "Probe failed"
+		switch apiState {
+		case "ok":
+			res.Status, res.Confidence, res.Detail, res.Evidence = core.StatusUnlocked, core.ConfidenceMedium, "API location allowed (web failed)", "api=location_ok; web=err"
+		case "region":
+			res.Status, res.Confidence, res.Detail, res.Evidence = core.StatusRegionBlock, core.ConfidenceHigh, "API geo-blocked", "api=location_unsupported; web=err"
+		default:
+			res.Status, res.Confidence, res.Detail, res.Evidence = core.StatusError, core.ConfidenceLow, "Network error (web+API failed)", "web=err; api=err"
+		}
 		return res
 	}
+
 	var region string
 	if m := reGeminiA3.FindStringSubmatch(webResp.Body); len(m) > 1 {
 		region = core.NormalizeRegion(m[1])
@@ -235,55 +257,39 @@ func EvalGemini(webResp, apiResp *core.Response) core.Result {
 		region = core.NormalizeRegion(m[1])
 	}
 	res.Region = region
-
-	fu := strings.ToLower(webResp.FinalURL)
-	if strings.Contains(fu, "sorry/index") || strings.Contains(fu, "unusual traffic") {
-		res.Status, res.Confidence, res.Detail, res.Evidence = core.StatusChallenge, core.ConfidenceHigh, "Google captcha", "redirect=sorry"
-		return res
-	}
-	if strings.Contains(fu, "google.com.hk") {
-		res.Status, res.Region, res.Confidence, res.Detail, res.Evidence = core.StatusRegionBlock, "HK", core.ConfidenceHigh, "Redirected to HK", "redirect=hk"
-		return res
-	}
-	if reGeminiBlock.MatchString(webResp.Body) {
-		res.Status, res.Confidence, res.Detail = core.StatusRegionBlock, core.ConfidenceHigh, "Unsupported region"
-		return res
-	}
-
 	ev := []string{fmt.Sprintf("web=%d", webResp.Status)}
 	if region != "" {
 		ev = append(ev, "reg="+region)
 	}
-	webOK := webResp.Status >= 200 && webResp.Status < 400 && !core.GeminiUnsupported[region]
-	apiState := "err"
-	if apiResp != nil {
-		if strings.Contains(strings.ToLower(apiResp.Body), "user location is not supported") {
-			apiState = "region"
-			ev = append(ev, "api=location_unsupported")
-		} else if (apiResp.Status == 400 || apiResp.Status == 403) && reGeminiAPIKey.MatchString(apiResp.Body) {
-			apiState = "ok"
-			ev = append(ev, fmt.Sprintf("api=%d_reachable", apiResp.Status))
-		}
-	}
+	ev = append(ev, "api="+apiState)
 	res.Evidence = strings.Join(ev, "; ")
 
+	fu := strings.ToLower(webResp.FinalURL)
+	webOK := webResp.Status >= 200 && webResp.Status < 400
 	switch {
-	case core.GeminiUnsupported[region]:
-		res.Status, res.Confidence, res.Detail = core.StatusRegionBlock, core.ConfidenceHigh, "Unsupported ("+region+")"
+	case apiState == "region":
+		// API verdict wins over web 200 + region regex (RN false-positive fix).
+		res.Status, res.Confidence, res.Detail = core.StatusRegionBlock, core.ConfidenceHigh, "API geo-blocked (web reachable)"
+	case strings.Contains(fu, "google.com.hk") || reGeminiBlock.MatchString(webResp.Body) || core.GeminiUnsupported[region]:
+		res.Status, res.Confidence, res.Detail = core.StatusRegionBlock, core.ConfidenceHigh, "Unsupported region"
+		if strings.Contains(fu, "google.com.hk") {
+			res.Region = "HK"
+		}
+	case strings.Contains(fu, "sorry/index") || strings.Contains(fu, "unusual traffic"):
+		if apiState == "ok" {
+			res.Status, res.Confidence, res.Detail = core.StatusPartial, core.ConfidenceHigh, "API only (web captcha)"
+		} else {
+			res.Status, res.Confidence, res.Detail = core.StatusChallenge, core.ConfidenceHigh, "Google captcha"
+		}
 	case webOK && apiState == "ok":
 		res.Status, res.Confidence, res.Detail = core.StatusUnlocked, core.ConfidenceHigh, "Web + API"
-	case webOK && apiState == "region":
-		res.Status, res.Confidence, res.Detail = core.StatusPartial, core.ConfidenceHigh, "Web only (API geo-blocked)"
 	case webOK:
-		conf := core.ConfidenceMedium
-		if region != "" {
-			conf = core.ConfidenceHigh
-		}
-		res.Status, res.Confidence, res.Detail = core.StatusUnlocked, conf, "Web accessible"
-	case apiState == "region":
-		res.Status, res.Confidence, res.Detail = core.StatusRegionBlock, core.ConfidenceHigh, "API geo-blocked"
+		// Web alone never proves unlock; API unverified (network/schema).
+		res.Status, res.Confidence, res.Detail = core.StatusPartial, core.ConfidenceMedium, "Web only (API unverified)"
+	case apiState == "ok":
+		res.Status, res.Confidence, res.Detail = core.StatusPartial, core.ConfidenceHigh, "API only (web blocked)"
 	default:
-		res.Status, res.Confidence, res.Detail = core.StatusError, core.ConfidenceLow, fmt.Sprintf("HTTP %d", webResp.Status)
+		res.Status, res.Confidence, res.Detail = core.StatusError, core.ConfidenceLow, fmt.Sprintf("Network/HTTP error (web=%d)", webResp.Status)
 	}
 	return res
 }
@@ -474,13 +480,21 @@ func aiProbes() []core.Probe {
 				start := time.Now()
 				var wg sync.WaitGroup
 				var wR, aR *core.Response
+				apiURL := "https://generativelanguage.googleapis.com/v1beta/models?key=veloxunlock-invalid-key"
 				wg.Add(2)
 				go func() { defer wg.Done(); wR, _ = client.Get(ctx, "https://gemini.google.com/?hl=en") }()
 				go func() {
 					defer wg.Done()
-					aR, _ = client.Get(ctx, "https://generativelanguage.googleapis.com/v1beta/models", map[string]string{"Accept": "application/json"})
+					aR, _ = client.Get(ctx, apiURL, map[string]string{"Accept": "application/json"})
 				}()
 				wg.Wait()
+				// One retry per side on network failure before reporting ERROR.
+				if wR == nil && ctx.Err() == nil {
+					wR, _ = client.Get(ctx, "https://gemini.google.com/?hl=en")
+				}
+				if aR == nil && ctx.Err() == nil {
+					aR, _ = client.Get(ctx, apiURL, map[string]string{"Accept": "application/json"})
+				}
 				r := EvalGemini(wR, aR)
 				if wR != nil {
 					r.IPVersion = wR.IPVersion

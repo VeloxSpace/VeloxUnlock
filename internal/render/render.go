@@ -63,10 +63,22 @@ func (p palette) colorBy(name, s string) string {
 }
 
 var groupLabels = map[string]string{
-	"ip":     "Egress & WARP Audit",
-	"ai":     "AI Platforms (4 API + 12 basic reachability)",
-	"global": "Global Streaming & Core (13 API + 9 basic reachability)",
-	"asia":   "Asia-Pacific & Regional (6 API + 14 basic reachability)",
+	"ip":     "IP & Network",
+	"ai":     "AI",
+	"global": "Global Streaming",
+	"asia":   "Asia-Pacific",
+}
+
+var groupOrder = []string{"ip", "ai", "global", "asia"}
+
+func groupSubtotal(items []core.Result) string {
+	unlocked := 0
+	for _, r := range items {
+		if r.Status == core.StatusUnlocked {
+			unlocked++
+		}
+	}
+	return fmt.Sprintf("(%d/%d unlocked)", unlocked, len(items))
 }
 
 func scoreText(p palette, name string, val *int) string {
@@ -120,7 +132,7 @@ func Table(run core.RunReport, useColor, verbose, localDNS bool, activeConns int
 	fmt.Fprintf(&sb, "  Counts  : %d unlocked  │  %d partial  │  %d reachable (unverified)  │  %d blocked/region\n",
 		run.Analysis.Counts.Unlocked, run.Analysis.Counts.Partial, run.Analysis.Counts.Reachable, run.Analysis.Counts.RegionBlock+run.Analysis.Counts.IPBlocked)
 
-	for _, grp := range []string{"ip", "ai", "global", "asia"} {
+	for _, grp := range groupOrder {
 		var items []core.Result
 		for _, r := range run.Results {
 			if r.Group == grp {
@@ -130,7 +142,7 @@ func Table(run core.RunReport, useColor, verbose, localDNS bool, activeConns int
 		if len(items) == 0 {
 			continue
 		}
-		sb.WriteString("\n" + p.bold("▸ "+groupLabels[grp]) + "\n")
+		sb.WriteString("\n" + p.bold("▸ "+groupLabels[grp]) + " " + p.dim(groupSubtotal(items)) + "\n")
 		sb.WriteString(p.dim("  "+strings.Repeat("─", 74)) + "\n")
 		for _, r := range items {
 			tag, _, col := statusMeta(r.Status)
@@ -196,41 +208,65 @@ func CompareTable(direct, proxy core.RunReport, warnings []string, useColor bool
 
 	var gained, lost, shifted int
 	var suggest []string
-	for _, row := range rows {
-		aTxt, bTxt := fmt.Sprintf("%-18s", "-"), fmt.Sprintf("%-18s", "-")
-		if row.Direct != nil {
-			_, sh, col := statusMeta(row.Direct.Status)
-			reg := ""
-			if row.Direct.Region != "" {
-				reg = " [" + row.Direct.Region + "]"
+	for _, grp := range groupOrder {
+		var groupRows []core.DiffRow
+		for _, row := range rows {
+			if row.Group == grp {
+				groupRows = append(groupRows, row)
 			}
-			aTxt = p.colorBy(col, fmt.Sprintf("%-18s", sh+reg))
 		}
-		if row.Proxy != nil {
-			_, sh, col := statusMeta(row.Proxy.Status)
-			reg := ""
-			if row.Proxy.Region != "" {
-				reg = " [" + row.Proxy.Region + "]"
+		if len(groupRows) == 0 {
+			continue
+		}
+		var dItems, pItems []core.Result
+		for _, row := range groupRows {
+			if row.Direct != nil {
+				dItems = append(dItems, *row.Direct)
 			}
-			bTxt = p.colorBy(col, fmt.Sprintf("%-18s", sh+reg))
-		}
-
-		delta := p.dim("=")
-		switch row.Delta {
-		case "↑":
-			gained++
-			delta = p.green("↑ GAINED")
-			if len(suggest) < 6 {
-				suggest = append(suggest, row.Name)
+			if row.Proxy != nil {
+				pItems = append(pItems, *row.Proxy)
 			}
-		case "↓":
-			lost++
-			delta = p.red("↓ LOWER")
-		case "⇄":
-			shifted++
-			delta = p.cyan("⇄ SHIFT")
 		}
-		fmt.Fprintf(&sb, "  %-24s %s %s %s\n", row.Name, aTxt, bTxt, delta)
+		sb.WriteString("\n" + p.bold("▸ "+groupLabels[grp]) + " " +
+			p.dim(fmt.Sprintf("(direct %s · proxy %s)", groupSubtotal(dItems), groupSubtotal(pItems))) + "\n")
+		sb.WriteString(p.dim("  "+strings.Repeat("─", 74)) + "\n")
+		for _, row := range groupRows {
+			aTxt, bTxt := fmt.Sprintf("%-18s", "-"), fmt.Sprintf("%-18s", "-")
+			if row.Direct != nil {
+				_, sh, col := statusMeta(row.Direct.Status)
+				reg := ""
+				if row.Direct.Region != "" {
+					reg = " [" + row.Direct.Region + "]"
+				}
+				aTxt = p.colorBy(col, fmt.Sprintf("%-18s", sh+reg))
+			}
+			if row.Proxy != nil {
+				_, sh, col := statusMeta(row.Proxy.Status)
+				reg := ""
+				if row.Proxy.Region != "" {
+					reg = " [" + row.Proxy.Region + "]"
+				}
+				bTxt = p.colorBy(col, fmt.Sprintf("%-18s", sh+reg))
+			}
+			delta := p.dim("=")
+			switch row.Delta {
+			case "↑":
+				gained++
+				delta = p.green("↑ GAINED")
+				if len(suggest) < 6 {
+					suggest = append(suggest, row.Name)
+				}
+			case "↓":
+				lost++
+				delta = p.red("↓ LOWER")
+			case "⇄":
+				shifted++
+				delta = p.cyan("⇄ SHIFT")
+			case "?":
+				delta = p.gray("? ERROR")
+			}
+			fmt.Fprintf(&sb, "  %-24s %s %s %s\n", row.Name, aTxt, bTxt, delta)
+		}
 	}
 
 	if len(suggest) > 0 {

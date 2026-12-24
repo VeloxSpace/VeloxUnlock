@@ -221,6 +221,8 @@ func DiffRuns(direct, proxy RunReport) []DiffRow {
 		}
 		if hasA && hasB {
 			switch {
+			case a.Status == StatusError || b.Status == StatusError:
+				row.Delta = "?" // ERROR on either side: unknown, never gained/degraded
 			case statusRank(b.Status) > statusRank(a.Status):
 				row.Delta = "↑"
 			case statusRank(b.Status) < statusRank(a.Status):

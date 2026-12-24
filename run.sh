@@ -7,7 +7,7 @@
 # verifies SHA-256 BEFORE executing, and deletes everything on exit (0% residue).
 #
 # Optional env vars:
-#   VELOXUNLOCK_VERSION=v2.0.1   Pin a specific release tag (default: latest)
+#   VELOXUNLOCK_VERSION=v2.0.2   Pin a specific release tag (default: latest)
 #   VELOXUNLOCK_BASE_URL=...     Override download base URL (testing / mirrors)
 # =============================================================================
 
@@ -81,6 +81,7 @@ fi
 BIN_URL="${BASE_URL}/${BIN_NAME}"
 SUM_URL="${BASE_URL}/${BIN_NAME}.sha256"
 
+echo "[VeloxUnlock] Downloading ${BIN_NAME} (${VELOXUNLOCK_VERSION:-latest}) and verifying SHA-256..." >&2
 if ! curl -fsSL --connect-timeout 5 --max-time 30 "$BIN_URL" -o "$BIN_PATH"; then
   echo "[VeloxUnlock] Failed to download binary: ${BIN_URL}" >&2
   exit 1

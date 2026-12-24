@@ -79,7 +79,7 @@ func TestTableAndMarkdownRenderers(t *testing.T) {
 	proxyRep.Results[0].Region = "US"
 	proxyRep.Results[1].Status = core.StatusRegionBlock
 	ct := CompareTable(rep, proxyRep, []string{"IP family mismatch"}, false, 0)
-	if !strings.Contains(ct, "IP family mismatch") || !strings.Contains(ct, "SHIFT") {
+	if !strings.Contains(ct, "IP family mismatch") || !strings.Contains(ct, "SHIFT") || !strings.Contains(ct, "▸ Global Streaming") || !strings.Contains(ct, "▸ Asia-Pacific") || !strings.Contains(ct, "unlocked)") {
 		t.Fatalf("unexpected compare table:\n%s", ct)
 	}
 

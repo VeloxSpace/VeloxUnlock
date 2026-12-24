@@ -6,7 +6,7 @@
 
 **Go-Powered AI & Streaming Unlock Auditor — Chrome uTLS, Zero Residue, Ephemeral One-Line Execution**
 
-[![Version](https://img.shields.io/badge/version-2.0.1-22D3EE?style=flat-square)](https://github.com/VeloxSpace/VeloxUnlock/releases)
+[![Version](https://img.shields.io/badge/version-2.0.2-22D3EE?style=flat-square)](https://github.com/VeloxSpace/VeloxUnlock/releases)
 [![Go](https://img.shields.io/badge/Go-1.24+-00ADD8?style=flat-square&logo=go&logoColor=white)](go.mod)
 [![Schema](https://img.shields.io/badge/JSON%20schema-v1.0-34D399?style=flat-square)](#json-output--exit-codes)
 [![TLS](https://img.shields.io/badge/TLS-Chrome%20131%20uTLS-818CF8?style=flat-square)](#request-headers--security)
@@ -35,7 +35,7 @@ bash <(curl -Ls https://raw.githubusercontent.com/VeloxSpace/VeloxUnlock/main/ru
 `run.sh` downloads **both** the binary and its `.sha256` checksum and **aborts without executing** if verification fails (`sha256sum` or `shasum -a 256`). To pin a specific release instead of `latest`:
 
 ```bash
-VELOXUNLOCK_VERSION=v2.0.1 bash <(curl -Ls https://raw.githubusercontent.com/VeloxSpace/VeloxUnlock/main/run.sh) --warp --compare --verbose
+VELOXUNLOCK_VERSION=v2.0.2 bash <(curl -Ls https://raw.githubusercontent.com/VeloxSpace/VeloxUnlock/main/run.sh) --warp --compare --verbose
 ```
 
 With WARP auto-discovery and Direct vs WARP diff:
@@ -89,7 +89,7 @@ bash <(curl -Ls https://raw.githubusercontent.com/VeloxSpace/VeloxUnlock/main/ve
 
 ## Platform Matrix (Method & Confidence)
 
-Not every check performs deep playback verification. Below is the exact method used by each probe in **Go v2.0.1** (1 egress audit + 23 API/multi-channel checks + 35 basic `REACHABLE` reachability checks):
+Not every check performs deep playback verification. Below is the exact method used by each probe in **Go v2.0.2** (1 egress audit + 24 API/multi-channel checks + 54 basic `REACHABLE` reachability checks):
 
 ### Egress & WARP (1)
 
@@ -97,17 +97,17 @@ Not every check performs deep playback verification. Below is the exact method u
 | :--- | :--- | :--- | :--- |
 | Cloudflare WARP | `cloudflare.com/cdn-cgi/trace` + `ipinfo.io/json` + `api4/api6.ipify.org` | `high` | Detects `warp=on\|plus\|off`, `colo`, ASN/IDC, dual-stack IPs |
 
-### AI Platforms (16)
+### AI (20)
 
 | Platform | Method | Confidence |
 | :--- | :--- | :--- |
 | ChatGPT (`chatgpt`) | Multi-channel: `cdn-cgi/trace` + Web + iOS App API + OpenAI `/v1/models` | `high` |
 | Claude (`claude`) | Multi-channel: `cdn-cgi/trace` + `/login` (CF/WAF) + Anthropic `/v1/messages` | `high` |
-| Google Gemini (`gemini`) | Alpha-3 region regex `,2,1,200,"XXX"` + `generativelanguage.googleapis.com` API | `high` / `medium` |
+| Google Gemini (`gemini`) | `generativelanguage.googleapis.com` API location verdict (authoritative) + web region regex | `high` / `medium` |
 | Microsoft Copilot (`copilot`) | Backend API: `/c/api/user?api-version=2` (`regionCode` / `302 /` block) | `high` |
-| OpenAI Sora, Grok, Perplexity, Mistral, Poe, AI Studio, NotebookLM, Meta AI, DeepSeek, Kimi, Coze, HuggingFace (12) | **Basic homepage / `cdn-cgi/trace` (`method=homepage/cf-trace`)** | **`REACHABLE` (`low`, excluded from totals & scores)** |
+| OpenAI Sora, Grok, Perplexity, Mistral, Poe, AI Studio, NotebookLM, Meta AI, DeepSeek, Kimi, Coze, HuggingFace, GitHub Copilot, Midjourney, ElevenLabs, Suno (16) | **Basic homepage / `cdn-cgi/trace` (`method=homepage/cf-trace`)** | **`REACHABLE` (`low`, excluded from totals & scores)** |
 
-### Global Streaming & Core (22)
+### Global Streaming (35)
 
 | Platform | Method | Confidence |
 | :--- | :--- | :--- |
@@ -124,9 +124,10 @@ Not every check performs deep playback verification. Below is the exact method u
 | Crunchyroll (`crunchyroll`) | `/auth/v1/token` (`country`) | `high` / `medium` |
 | BBC iPlayer (`bbc-iplayer`) | `open.live.bbc.co.uk/mediaselector/6/...` (`geolocation`) | `high` |
 | Wikipedia Editability (`wikipedia`) | `en.wikipedia.org` sandbox edit check | `high` |
-| Paramount+, Hulu, Peacock, Discovery+, Starz, Tubi TV, Twitch, Steam, Reddit (9) | **Basic homepage / `cdn-cgi/trace` (`method=homepage/cf-trace`)** | **`REACHABLE` (`low`, excluded from totals & scores)** |
+| Google Play (`google-play`) | Store region extraction (`play.google.com/store`); homepage-only falls back to `REACHABLE` | `medium` / `low` |
+| Paramount+, Hulu, Peacock, Discovery+, Starz, Tubi TV, Twitch, Steam, Reddit, Apple TV+, ESPN+, X, Discord, Telegram, Deezer, Tidal, Epic Games, Xbox, PlayStation, Binance, Coinbase (21) | **Basic homepage / `cdn-cgi/trace` (`method=homepage/cf-trace`)** | **`REACHABLE` (`low`, excluded from totals & scores)** |
 
-### Asia-Pacific & Regional (20)
+### Asia-Pacific (23)
 
 | Platform | Method | Status When Accessible | Confidence |
 | :--- | :--- | :--- | :--- |
@@ -136,7 +137,7 @@ Not every check performs deep playback verification. Below is the exact method u
 | TVer (`tver`) | `playback.api.streaks.jp/...` (`x-streaks-api-key: ntv`) | `UNLOCKED` | `high` |
 | DMM TV (`dmm`) | GraphQL `api.tv.dmm.com/graphql` (`isForeignAccess`) | `UNLOCKED` | `high` |
 | Hotstar (`hotstar`) | `api.hotstar.com/o/v1/page/1557` + redirect region | `UNLOCKED` | `high` |
-| **NicoNico, U-NEXT, Lemino, Rakuten TV, FOD, Viu, myTV SUPER, TVBAnywhere+, KKTV, LiTV, friDay, Coupang Play, meWATCH, iQIYI Intl (14)** | **Basic homepage / `cdn-cgi/trace` (`method=homepage/cf-trace`)** | **`REACHABLE` (playback unverified)** | **`low`** (excluded from totals & scores) |
+| **NicoNico, U-NEXT, Lemino, Rakuten TV, FOD, Viu, myTV SUPER, TVBAnywhere+, KKTV, LiTV, friDay, Coupang Play, meWATCH, iQIYI Intl, WeTV, Youku, MangoTV (17)** | **Basic homepage / `cdn-cgi/trace` (`method=homepage/cf-trace`)** | **`REACHABLE` (playback unverified)** | **`low`** (excluded from totals & scores) |
 
 ---
 
@@ -210,13 +211,13 @@ Top-level fields (`schemaVersion: "1.0"`):
 | `-m 4 \| 6 \| auto` | `auto` | Force IPv4, IPv6, or auto dual-stack |
 | `-I <ip>` | — | Bind local source IP address |
 | `-t, --timeout <sec>` | `7` | Per-request hard deadline (`AuditIP` uses `4s`, no retries) |
-| `--watchdog <sec>` | `90`/`120`/`45` | Global watchdog (`90s` for `all`, `120s` for `--compare`, `45s` otherwise; outputs partial JSON & exits `3`) |
+| `--watchdog <sec>` | scaled | Global watchdog scaled by selected probe count (`45s` small, `60s` medium, `90s` near-full/`all`, `120s` `--compare`; WARP discovery time excluded; outputs partial JSON & exits `3`) |
 | `-c, --concurrency <n>` | `10` | **Request-level** max simultaneous HTTP requests across the whole run (`--compare` shares the cap; `1..24`) |
 | `--retries <n>` | `0` | Retries on transient timeout only (`0..2`) |
 | `--json` / `--md` | `table` | Pure JSON on stdout or Markdown report |
 | `--save <file>` | — | Write report to file |
 | `--verbose` | `false` | Show redacted evidence chain per probe |
-| `--no-color` / `-q` | `false` | Disable ANSI colors / suppress stderr status messages |
+| `--no-color` / `-q` | `false` | Disable ANSI colors / suppress stderr status messages and the `[done/total]` progress counter (progress always goes to stderr, never pollutes JSON stdout) |
 | `--list` | — | List all probes and exit |
 
 ---

@@ -19,7 +19,8 @@ var (
 	reNFRegionURL  = regexp.MustCompile(`(?i)netflix\.com/([a-z]{2}(?:-[a-z]{2})?)/title/`)
 	reNFRegionJSON = regexp.MustCompile(`"requestCountry":\{"id":"([A-Z]{2})"`)
 	reNFNotFound   = regexp.MustCompile(`(?i)Oh no!|Not Found|page cannot be found|unavailable in your country`)
-	reYTGL         = regexp.MustCompile(`"(?:INNERTUBE_CONTEXT_GL|countryCode)":"([A-Z]{2})"`)
+	reYTGL         = regexp.MustCompile(`"INNERTUBE_CONTEXT_GL":"([A-Z]{2})"`)
+	reYTGLAlt      = regexp.MustCompile(`"(?:GL|countryCode)":"([A-Z]{2})"`)
 	reYTNoPrem     = regexp.MustCompile(`(?i)Premium is not available in your country|YouTube Premium is not available`)
 	reYTCDN        = regexp.MustCompile(`(?i)=>\s*([a-z0-9-]+-[a-z0-9]+)`)
 	reTTRegion     = regexp.MustCompile(`(?i)"region":"([A-Z]{2})"`)
@@ -194,8 +195,10 @@ func EvalSpotify(resp *core.Response) core.Result {
 	reg := core.NormalizeRegion(payload.Country)
 	res.Region = reg
 	switch {
-	case payload.Status == 311 && payload.IsCountryLaunched:
-		res.Status, res.Confidence, res.Detail, res.Evidence = core.StatusUnlocked, core.ConfidenceHigh, "Signup API unlocked", "status=311; cc="+reg
+	case payload.IsCountryLaunched && reg != "":
+		// Launched flag is authoritative; status codes vary by flow (311/310/...)
+		// and a 320+launched contradiction false-negatived JP/US exits.
+		res.Status, res.Confidence, res.Detail, res.Evidence = core.StatusUnlocked, core.ConfidenceHigh, "Signup API unlocked", fmt.Sprintf("status=%d; launched=true; cc=%s", payload.Status, reg)
 	case payload.Status == 320:
 		res.Status, res.Confidence, res.Detail, res.Evidence = core.StatusRegionBlock, core.ConfidenceHigh, "Unsupported region (320)", "status=320"
 	case payload.Status == 0:
@@ -251,15 +254,19 @@ func EvalYouTubePremium(resp *core.Response) core.Result {
 		res.Status, res.Confidence, res.Detail = core.StatusError, core.ConfidenceLow, "Probe failed"
 		return res
 	}
+	// INNERTUBE_CONTEXT_GL is the serving region; a generic "countryCode"
+	// elsewhere in the page (e.g. US defaults) must not override it.
 	var gl string
 	if m := reYTGL.FindStringSubmatch(resp.Body); len(m) > 1 {
+		gl = core.NormalizeRegion(m[1])
+	} else if m := reYTGLAlt.FindStringSubmatch(resp.Body); len(m) > 1 {
 		gl = core.NormalizeRegion(m[1])
 	}
 	res.Region = gl
 	switch {
 	case gl == "CN":
 		res.Status, res.Confidence, res.Detail, res.Evidence = core.StatusRegionBlock, core.ConfidenceHigh, "Routed to CN (geo-shifted!)", "GL=CN"
-	case reYTNoPrem.MatchString(resp.Body):
+	case gl == "" && reYTNoPrem.MatchString(resp.Body):
 		res.Status, res.Confidence, res.Detail, res.Evidence = core.StatusRegionBlock, core.ConfidenceHigh, "Premium unavailable", "GL="+nonEmpty(gl, "?")
 	case resp.Status == 429 || strings.Contains(strings.ToLower(resp.Body), "unusual traffic"):
 		res.Status, res.Confidence, res.Detail = core.StatusChallenge, core.ConfidenceHigh, "Google captcha / 429"
@@ -269,6 +276,36 @@ func EvalYouTubePremium(resp *core.Response) core.Result {
 			conf = core.ConfidenceHigh
 		}
 		res.Status, res.Confidence, res.Detail, res.Evidence = core.StatusUnlocked, conf, "Premium eligible", "GL="+nonEmpty(gl, "?")
+	default:
+		res.Status, res.Confidence, res.Detail = core.StatusError, core.ConfidenceLow, fmt.Sprintf("HTTP %d", resp.Status)
+	}
+	return res
+}
+
+// EvalTikTok: an extracted serving region on HTTP 200 wins; generic JS bundle
+// strings like "currently unavailable" false-negatived JP/US exits and are ignored.
+func EvalTikTok(resp *core.Response) core.Result {
+	res := core.Result{ID: "tiktok", Group: "global", Name: "TikTok"}
+	if resp == nil {
+		res.Status, res.Confidence, res.Detail = core.StatusError, core.ConfidenceLow, "Network error (request failed)"
+		return res
+	}
+	var reg string
+	if m := reTTRegion.FindStringSubmatch(resp.Body); len(m) > 1 {
+		reg = core.NormalizeRegion(m[1])
+	}
+	res.Region = reg
+	bl := strings.ToLower(resp.Body)
+	explicitBlock := strings.Contains(bl, "not available in your country") || strings.Contains(bl, "not available in your region")
+	switch {
+	case resp.Status == 200 && reg != "" && !explicitBlock:
+		res.Status, res.Confidence, res.Detail, res.Evidence = core.StatusUnlocked, core.ConfidenceHigh, "Full access", "reg="+reg
+	case explicitBlock:
+		res.Status, res.Confidence, res.Detail = core.StatusRegionBlock, core.ConfidenceHigh, "Region blocked"
+	case resp.Status == 403 || resp.Status == 451:
+		res.Status, res.Confidence, res.Detail = core.StatusIPBlocked, core.ConfidenceHigh, fmt.Sprintf("Blocked (%d)", resp.Status)
+	case resp.Status == 200:
+		res.Status, res.Confidence, res.Detail = core.StatusPartial, core.ConfidenceLow, "Accessible (region unverified)"
 	default:
 		res.Status, res.Confidence, res.Detail = core.StatusError, core.ConfidenceLow, fmt.Sprintf("HTTP %d", resp.Status)
 	}
@@ -448,32 +485,10 @@ func globalProbes() []core.Probe {
 			ID: "tiktok", Group: "global", Name: "TikTok", Quick: true,
 			Run: func(ctx context.Context, client *core.Client) core.Result {
 				start := time.Now()
-				resp, err := client.Get(ctx, "https://www.tiktok.com/explore")
-				lat := time.Since(start).Milliseconds()
-				res := core.Result{ID: "tiktok", Group: "global", Name: "TikTok", LatencyMs: lat}
-				if err != nil || resp == nil {
-					res.Status, res.Confidence, res.Detail = core.StatusError, core.ConfidenceLow, "Probe failed"
-					return res
-				}
-				var reg string
-				if m := reTTRegion.FindStringSubmatch(resp.Body); len(m) > 1 {
-					reg = core.NormalizeRegion(m[1])
-				}
-				res.Region = reg
-				bl := strings.ToLower(resp.Body)
-				switch {
-				case strings.Contains(bl, "not available in your country") || strings.Contains(bl, "currently unavailable"):
-					res.Status, res.Confidence, res.Detail = core.StatusRegionBlock, core.ConfidenceHigh, "Region blocked"
-				case resp.Status == 200 && reg != "":
-					res.Status, res.Confidence, res.Detail, res.Evidence = core.StatusUnlocked, core.ConfidenceHigh, "Full access", "reg="+reg
-				case resp.Status == 403 || resp.Status == 451:
-					res.Status, res.Confidence, res.Detail = core.StatusIPBlocked, core.ConfidenceHigh, fmt.Sprintf("Blocked (%d)", resp.Status)
-				case resp.Status == 200:
-					res.Status, res.Confidence, res.Detail = core.StatusUnlocked, core.ConfidenceLow, "Accessible"
-				default:
-					res.Status, res.Confidence, res.Detail = core.StatusError, core.ConfidenceLow, fmt.Sprintf("HTTP %d", resp.Status)
-				}
-				return res
+				resp, _ := client.Get(ctx, "https://www.tiktok.com/explore")
+				r := EvalTikTok(resp)
+				r.LatencyMs = time.Since(start).Milliseconds()
+				return r
 			},
 		},
 		{

@@ -12,17 +12,21 @@ import (
 )
 
 func TestDefaultWatchdogScalingAndRetriesDefault(t *testing.T) {
+	if got := defaultWatchdog(78, false); got != 90*time.Second {
+		t.Fatalf("all watchdog=%v want 90s", got)
+	}
+	if got := defaultWatchdog(73, false); got != 90*time.Second {
+		t.Fatalf("ai,media,global watchdog=%v want 90s", got)
+	}
+	if got := defaultWatchdog(78, true); got != 120*time.Second {
+		t.Fatalf("compare watchdog=%v want 120s", got)
+	}
+	if got := defaultWatchdog(9, false); got != 45*time.Second {
+		t.Fatalf("quick watchdog=%v want 45s", got)
+	}
 	oAll, err := parseFlags([]string{"-p", "all"}, &bytes.Buffer{})
-	if err != nil || oAll.Watchdog != 90*time.Second || oAll.Retries != 0 {
-		t.Fatalf("expected all watchdog=90s retries=0, got wd=%v retries=%d err=%v", oAll.Watchdog, oAll.Retries, err)
-	}
-	oCmp, err := parseFlags([]string{"--compare"}, &bytes.Buffer{})
-	if err != nil || oCmp.Watchdog != 120*time.Second {
-		t.Fatalf("expected compare watchdog=120s, got wd=%v err=%v", oCmp.Watchdog, err)
-	}
-	oQuick, err := parseFlags([]string{"-p", "quick"}, &bytes.Buffer{})
-	if err != nil || oQuick.Watchdog != 45*time.Second {
-		t.Fatalf("expected quick watchdog=45s, got wd=%v err=%v", oQuick.Watchdog, err)
+	if err != nil || oAll.Retries != 0 {
+		t.Fatalf("expected retries=0, got retries=%d err=%v", oAll.Retries, err)
 	}
 	oCustom, err := parseFlags([]string{"-p", "all", "--watchdog", "15"}, &bytes.Buffer{})
 	if err != nil || oCustom.Watchdog != 15*time.Second {
@@ -50,7 +54,7 @@ func TestVersionHelpList(t *testing.T) {
 		t.Fatalf("unexpected --help: code=%d out=%q", code, out.String())
 	}
 	out.Reset()
-	if code := run([]string{"--list"}, &out, &errBuf); code != 0 || len(strings.Split(strings.TrimSpace(out.String()), "\n")) != 58 {
+	if code := run([]string{"--list"}, &out, &errBuf); code != 0 || len(strings.Split(strings.TrimSpace(out.String()), "\n")) != 78 {
 		t.Fatalf("unexpected --list: code=%d lines=%d", code, len(strings.Split(strings.TrimSpace(out.String()), "\n")))
 	}
 }

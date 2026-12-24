@@ -11,6 +11,87 @@ import (
 	"github.com/VeloxSpace/VeloxUnlock/internal/core"
 )
 
+// EvalAbema accepts every field spelling the ip/check API has used; a 200 with
+// no explicit foreign verdict is PARTIAL, never a false REGION_BLOCK.
+func EvalAbema(resp *core.Response) core.Result {
+	res := core.Result{ID: "abema", Group: "asia", SubGroup: "jp", Name: "AbemaTV (JP)"}
+	if resp == nil {
+		res.Status, res.Confidence, res.Detail = core.StatusError, core.ConfidenceLow, "Network error (request failed)"
+		return res
+	}
+	var p struct {
+		ISOCountryCode string `json:"isoCountryCode"`
+		CountryCode    string `json:"countryCode"`
+		Country        string `json:"country"`
+		Region         string `json:"region"`
+		IsAllowed      *bool  `json:"isAllowed"`
+		Allowed        *bool  `json:"allowed"`
+	}
+	_ = json.Unmarshal([]byte(resp.Body), &p)
+	iso := ""
+	for _, c := range []string{p.ISOCountryCode, p.CountryCode, p.Country, p.Region} {
+		if iso = core.NormalizeRegion(c); iso != "" {
+			break
+		}
+	}
+	res.Region, res.Evidence = iso, fmt.Sprintf("http=%d; iso=%s", resp.Status, nonEmpty(iso, "?"))
+	allowed := p.IsAllowed
+	if allowed == nil {
+		allowed = p.Allowed
+	}
+	switch {
+	case allowed != nil && *allowed:
+		res.Status, res.Confidence, res.Detail = core.StatusUnlocked, core.ConfidenceHigh, "JP unlocked"
+		if res.Region == "" {
+			res.Region = "JP"
+		}
+	case allowed != nil && !*allowed:
+		res.Status, res.Confidence, res.Detail = core.StatusRegionBlock, core.ConfidenceHigh, "JP only (not allowed)"
+	case iso == "JP":
+		res.Status, res.Confidence, res.Detail = core.StatusUnlocked, core.ConfidenceHigh, "JP unlocked"
+	case iso != "":
+		res.Status, res.Confidence, res.Detail = core.StatusRegionBlock, core.ConfidenceHigh, "JP only ("+iso+")"
+	case resp.Status == 200:
+		res.Status, res.Confidence, res.Detail = core.StatusPartial, core.ConfidenceLow, "IP check OK (region unverified)"
+	default:
+		res.Status, res.Confidence, res.Detail = core.StatusError, core.ConfidenceLow, fmt.Sprintf("HTTP %d", resp.Status)
+	}
+	return res
+}
+
+var (
+	reDMMForeign = regexp.MustCompile(`"isForeignAccess"\s*:\s*(true|false)`)
+	reDMMCountry = regexp.MustCompile(`"country"\s*:\s*"([A-Za-z]{2,3})"`)
+)
+
+// EvalDMM tolerates GraphQL whitespace variants; an explicit JP country wins
+// over a stale foreign flag, and a 200 without either field is ERROR.
+func EvalDMM(resp *core.Response) core.Result {
+	res := core.Result{ID: "dmm", Group: "asia", SubGroup: "jp", Name: "DMM TV (JP)"}
+	if resp == nil {
+		res.Status, res.Confidence, res.Detail = core.StatusError, core.ConfidenceLow, "Network error (request failed)"
+		return res
+	}
+	country := ""
+	if m := reDMMCountry.FindStringSubmatch(resp.Body); len(m) > 1 {
+		country = core.NormalizeRegion(m[1])
+	}
+	foreign := ""
+	if m := reDMMForeign.FindStringSubmatch(resp.Body); len(m) > 1 {
+		foreign = m[1]
+	}
+	res.Evidence = fmt.Sprintf("http=%d; foreign=%s; country=%s", resp.Status, nonEmpty(foreign, "?"), nonEmpty(country, "?"))
+	switch {
+	case country == "JP" || foreign == "false":
+		res.Status, res.Region, res.Confidence, res.Detail = core.StatusUnlocked, "JP", core.ConfidenceHigh, "GraphQL JP unlocked"
+	case foreign == "true" || (country != "" && country != "JP"):
+		res.Status, res.Region, res.Confidence, res.Detail = core.StatusRegionBlock, country, core.ConfidenceHigh, "Foreign access blocked"
+	default:
+		res.Status, res.Confidence, res.Detail = core.StatusError, core.ConfidenceLow, fmt.Sprintf("HTTP %d (no verdict field)", resp.Status)
+	}
+	return res
+}
+
 func apacProbes() []core.Probe {
 	return []core.Probe{
 		{
@@ -119,25 +200,10 @@ func apacProbes() []core.Probe {
 			ID: "abema", Group: "asia", SubGroup: "jp", Name: "AbemaTV (JP)",
 			Run: func(ctx context.Context, client *core.Client) core.Result {
 				start := time.Now()
-				resp, err := client.Get(ctx, "https://api.abema.io/v1/ip/check?device=android", map[string]string{"Accept": "application/json"})
-				lat := time.Since(start).Milliseconds()
-				res := core.Result{ID: "abema", Group: "asia", SubGroup: "jp", Name: "AbemaTV (JP)", LatencyMs: lat}
-				if err != nil || resp == nil {
-					res.Status, res.Confidence, res.Detail = core.StatusError, core.ConfidenceLow, "Probe failed"
-					return res
-				}
-				var p struct {
-					ISOCountryCode string `json:"isoCountryCode"`
-				}
-				_ = json.Unmarshal([]byte(resp.Body), &p)
-				iso := core.NormalizeRegion(p.ISOCountryCode)
-				res.Region, res.Evidence = iso, "iso="+nonEmpty(iso, "?")
-				if resp.Status == 200 && iso == "JP" {
-					res.Status, res.Confidence, res.Detail = core.StatusUnlocked, core.ConfidenceHigh, "JP unlocked"
-				} else {
-					res.Status, res.Confidence, res.Detail = core.StatusRegionBlock, core.ConfidenceHigh, "JP only"
-				}
-				return res
+				resp, _ := client.Get(ctx, "https://api.abema.io/v1/ip/check?device=android", map[string]string{"Accept": "application/json"})
+				r := EvalAbema(resp)
+				r.LatencyMs = time.Since(start).Milliseconds()
+				return r
 			},
 		},
 		{
@@ -162,18 +228,10 @@ func apacProbes() []core.Probe {
 			ID: "dmm", Group: "asia", SubGroup: "jp", Name: "DMM TV (JP)",
 			Run: func(ctx context.Context, client *core.Client) core.Result {
 				start := time.Now()
-				resp, err := client.Post(ctx, "https://api.tv.dmm.com/graphql", "application/json", `{"query":"query FetchClient { client { isForeignAccess } }"}`)
-				lat := time.Since(start).Milliseconds()
-				if err != nil || resp == nil {
-					return core.Result{ID: "dmm", Group: "asia", SubGroup: "jp", Name: "DMM TV (JP)", Status: core.StatusError, Confidence: core.ConfidenceLow, Detail: "Probe failed", LatencyMs: lat}
-				}
-				if strings.Contains(resp.Body, `"isForeignAccess":false`) {
-					return core.Result{ID: "dmm", Group: "asia", SubGroup: "jp", Name: "DMM TV (JP)", Status: core.StatusUnlocked, Region: "JP", Confidence: core.ConfidenceHigh, Detail: "GraphQL JP unlocked", Evidence: "foreign=false", LatencyMs: lat}
-				}
-				if strings.Contains(resp.Body, `"isForeignAccess":true`) {
-					return core.Result{ID: "dmm", Group: "asia", SubGroup: "jp", Name: "DMM TV (JP)", Status: core.StatusRegionBlock, Confidence: core.ConfidenceHigh, Detail: "Foreign access blocked", Evidence: "foreign=true", LatencyMs: lat}
-				}
-				return core.Result{ID: "dmm", Group: "asia", SubGroup: "jp", Name: "DMM TV (JP)", Status: core.StatusError, Confidence: core.ConfidenceLow, Detail: fmt.Sprintf("HTTP %d", resp.Status), LatencyMs: lat}
+				resp, _ := client.Post(ctx, "https://api.tv.dmm.com/graphql", "application/json", `{"query":"query FetchClient { client { isForeignAccess country } }"}`)
+				r := EvalDMM(resp)
+				r.LatencyMs = time.Since(start).Milliseconds()
+				return r
 			},
 		},
 		{

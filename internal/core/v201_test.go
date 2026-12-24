@@ -170,3 +170,23 @@ func TestBackfillIPVersionInferred(t *testing.T) {
 		t.Fatalf("expected existing v6 preserved without inferred tag, got %+v", results[1])
 	}
 }
+
+func TestDiffRunsErrorDeltaUnknown(t *testing.T) {
+	direct := RunReport{Results: []Result{
+		{ID: "paramount", Group: "global", Name: "Paramount+", Status: StatusError},
+		{ID: "gemini", Group: "ai", Name: "Google Gemini", Status: StatusUnlocked, Region: "US"},
+		{ID: "netflix", Group: "global", Name: "Netflix", Status: StatusPartial},
+	}}
+	proxy := RunReport{Results: []Result{
+		{ID: "paramount", Group: "global", Name: "Paramount+", Status: StatusRegionBlock},
+		{ID: "gemini", Group: "ai", Name: "Google Gemini", Status: StatusError},
+		{ID: "netflix", Group: "global", Name: "Netflix", Status: StatusUnlocked, Region: "US"},
+	}}
+	rows := DiffRuns(direct, proxy)
+	want := map[string]string{"paramount": "?", "gemini": "?", "netflix": "↑"}
+	for _, r := range rows {
+		if r.Delta != want[r.ID] {
+			t.Fatalf("delta %s=%q want %q", r.ID, r.Delta, want[r.ID])
+		}
+	}
+}

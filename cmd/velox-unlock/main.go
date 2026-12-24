@@ -18,16 +18,48 @@ import (
 	"github.com/VeloxSpace/VeloxUnlock/internal/render"
 )
 
-func defaultWatchdog(opts core.Options) time.Duration {
-	if opts.Compare {
-		return 120 * time.Second
+// defaultWatchdog scales by selected probe count so near-full combinations
+// (e.g. ai,media,global) get the same headroom as "all".
+func defaultWatchdog(probeCount int, compare bool) time.Duration {
+	base := 45 * time.Second
+	switch {
+	case probeCount > 40:
+		base = 90 * time.Second
+	case probeCount > 16:
+		base = 60 * time.Second
 	}
-	for _, tok := range strings.Split(strings.ToLower(opts.Preset), ",") {
-		if strings.TrimSpace(tok) == "all" {
-			return 90 * time.Second
+	if compare {
+		if probeCount > 16 {
+			return 120 * time.Second
+		}
+		return 75 * time.Second
+	}
+	return base
+}
+
+// progressReporter prints [done/total] probe progress to stderr (never stdout,
+// so --json stays pure). Safe for concurrent Direct+Proxy compare runs.
+type progressReporter struct {
+	mu      sync.Mutex
+	w       io.Writer
+	total   int
+	done    int
+	enabled bool
+}
+
+func (pr *progressReporter) report(label string) core.ProgressFunc {
+	return func(_, _ int, p core.Probe) {
+		if pr == nil || !pr.enabled {
+			return
+		}
+		pr.mu.Lock()
+		defer pr.mu.Unlock()
+		pr.done++
+		fmt.Fprintf(pr.w, "\r[VeloxUnlock] [%d/%d] %s: %s\x1b[K", pr.done, pr.total, label, p.Name)
+		if pr.done >= pr.total {
+			fmt.Fprintln(pr.w)
 		}
 	}
-	return 45 * time.Second
 }
 
 func parseFlags(args []string, stderr io.Writer) (core.Options, error) {
@@ -60,7 +92,7 @@ func parseFlags(args []string, stderr io.Writer) (core.Options, error) {
 	fs.StringVar(&opts.SourceIP, "I", "", "Bind local source IP address")
 	fs.IntVar(&timeoutSec, "timeout", 7, "Per-request hard timeout in seconds")
 	fs.IntVar(&timeoutSec, "t", 7, "Alias for --timeout")
-	fs.IntVar(&watchSec, "watchdog", 0, "Global hard watchdog timeout in seconds (default: 90 all, 120 compare, 45 others)")
+	fs.IntVar(&watchSec, "watchdog", 0, "Global hard watchdog timeout in seconds (default: scaled by probe count, 45-90; 120 compare)")
 	fs.IntVar(&opts.Concurrency, "concurrency", 10, "Max simultaneous HTTP requests across entire run (1..24)")
 	fs.IntVar(&opts.Concurrency, "c", 10, "Alias for --concurrency")
 	fs.IntVar(&opts.Retries, "retries", 0, "Retries on transient timeout only (0..2)")
@@ -126,9 +158,8 @@ func parseFlags(args []string, stderr io.Writer) (core.Options, error) {
 			watchSec = 300
 		}
 		opts.Watchdog = time.Duration(watchSec) * time.Second
-	} else {
-		opts.Watchdog = defaultWatchdog(opts)
 	}
+	// Non-explicit watchdog is resolved in run() from the selected probe count.
 	opts.Format = "table"
 	if jsonOut {
 		opts.Format = "json"
@@ -146,7 +177,7 @@ func isTTY() bool {
 	return (fi.Mode() & os.ModeCharDevice) != 0
 }
 
-func executeRun(ctx context.Context, label string, proxyCfg *core.ProxyConfig, selected []core.Probe, limiter *core.Limiter, opts core.Options) (core.RunReport, int) {
+func executeRun(ctx context.Context, label string, proxyCfg *core.ProxyConfig, selected []core.Probe, limiter *core.Limiter, opts core.Options, progress *progressReporter) (core.RunReport, int) {
 	start := time.Now()
 	client := core.NewClient(proxyCfg, opts.IPVersion, opts.SourceIP, opts.Timeout, opts.Retries, !opts.NoUTLS)
 	client.SetLimiter(limiter)
@@ -155,8 +186,20 @@ func executeRun(ctx context.Context, label string, proxyCfg *core.ProxyConfig, s
 	stopWatch := context.AfterFunc(ctx, func() { client.Close() })
 	defer stopWatch()
 
-	info, ipResults := providers.AuditIP(ctx, client, opts.IPVersion)
-	probeResults, _, complete, untested := core.RunPool(ctx, selected, opts.Concurrency, client)
+	// Egress audit runs in parallel with probes (shared request limiter still
+	// caps total concurrency); ipVersion backfill happens after both finish.
+	type auditOut struct {
+		info    core.IPInfo
+		results []core.Result
+	}
+	auditCh := make(chan auditOut, 1)
+	go func() {
+		info, res := providers.AuditIP(ctx, client, opts.IPVersion)
+		auditCh <- auditOut{info, res}
+	}()
+	probeResults, _, complete, untested := core.RunPoolWithProgress(ctx, selected, opts.Concurrency, client, progress.report(label))
+	audit := <-auditCh
+	info, ipResults := audit.info, audit.results
 
 	allResults := make([]core.Result, 0, len(ipResults)+len(probeResults))
 	allResults = append(allResults, ipResults...)
@@ -225,6 +268,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "Preset error: %v\n", err)
 		return 2
 	}
+	if !opts.WatchdogSet {
+		opts.Watchdog = defaultWatchdog(len(selected), opts.Compare)
+	}
 
 	proxyCfg, inlineCredWarn, err := core.LoadProxyConfig(opts.Proxy, opts.ProxyFile, opts.SocksLocalDNS)
 	if err != nil {
@@ -235,12 +281,16 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "[VeloxUnlock] Warning: inline proxy credentials in CLI flags may be visible in ps. Prefer --proxy-file or VELOX_PROXY/VELOX_PROXY_USER/VELOX_PROXY_PASS.")
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), opts.Watchdog)
-	defer cancel()
-
-	// Graceful first Ctrl+C: cancel context, print partial report (complete=false), exit 130.
-	// Second Ctrl+C forces immediate exit.
+	// Signal handling first: Ctrl+C during WARP discovery exits 130, and
+	// discovery runs on its own timeout so it never eats watchdog time.
 	var interrupted atomic.Bool
+	var cancelMu sync.Mutex
+	var activeCancel context.CancelFunc
+	setCancel := func(c context.CancelFunc) {
+		cancelMu.Lock()
+		activeCancel = c
+		cancelMu.Unlock()
+	}
 	sigCh := make(chan os.Signal, 2)
 	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
 	doneSig := make(chan struct{})
@@ -252,7 +302,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 		select {
 		case sig := <-sigCh:
 			interrupted.Store(true)
-			cancel()
+			cancelMu.Lock()
+			if activeCancel != nil {
+				activeCancel()
+			}
+			cancelMu.Unlock()
 			if !opts.Quiet {
 				fmt.Fprintf(stderr, "\n[VeloxUnlock] Caught %s; finishing partial report (press Ctrl+C again to force quit).\n", sig)
 			}
@@ -266,22 +320,39 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}()
 
 	if proxyCfg == nil && (opts.AutoWarp || opts.Compare) {
-		if !opts.Quiet && opts.Format == "table" {
+		if !opts.Quiet {
 			fmt.Fprintln(stderr, "[VeloxUnlock] Auto-discovering local WARP / SOCKS5 proxy...")
 		}
-		found := core.DiscoverWarpProxy(ctx, opts.Timeout, !opts.NoUTLS)
+		discCtx, discCancel := context.WithTimeout(context.Background(), 25*time.Second)
+		setCancel(discCancel)
+		found := core.DiscoverWarpProxy(discCtx, opts.Timeout, !opts.NoUTLS)
+		discCancel()
+		if interrupted.Load() {
+			return 130
+		}
 		if found == nil {
 			fmt.Fprintln(stderr, "No reachable local WARP/SOCKS5 proxy found (40000/10808/10809/7890/1080/2080). Use --socks5, --proxy-file, or VELOX_PROXY.")
 			return 2
 		}
 		proxyCfg = found.Proxy
-		if !opts.Quiet && opts.Format == "table" {
+		if !opts.Quiet {
 			mode := "SOCKS5"
 			if found.IsWarp {
 				mode = "WARP=" + found.WarpMode
 			}
 			fmt.Fprintf(stderr, "[VeloxUnlock] Connected to %s (egress %s, %s, %s)\n", proxyCfg.SafeDisplayProxy(), found.ExitIP, mode, found.Loc)
 		}
+	}
+
+	// Watchdog starts only now, after discovery.
+	ctx, cancel := context.WithTimeout(context.Background(), opts.Watchdog)
+	defer cancel()
+	setCancel(cancel)
+
+	progress := &progressReporter{w: stderr, enabled: !opts.Quiet && len(selected) > 0}
+	progress.total = len(selected)
+	if opts.Compare {
+		progress.total *= 2
 	}
 
 	// Shared request-level limiter guarantees Direct + Proxy combined requests <= --concurrency.
@@ -300,11 +371,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 		wg.Add(2)
 		go func() {
 			defer wg.Done()
-			directReport, activeD = executeRun(ctx, "Direct", nil, selected, limiter, opts)
+			directReport, activeD = executeRun(ctx, "Direct", nil, selected, limiter, opts, progress)
 		}()
 		go func() {
 			defer wg.Done()
-			proxyReport, activeP = executeRun(ctx, "Proxy / WARP", proxyCfg, selected, limiter, opts)
+			proxyReport, activeP = executeRun(ctx, "Proxy / WARP", proxyCfg, selected, limiter, opts, progress)
 		}()
 		wg.Wait()
 
@@ -353,7 +424,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		if proxyCfg != nil {
 			label = fmt.Sprintf("Proxy (%s:%d)", proxyCfg.Host, proxyCfg.Port)
 		}
-		report, active := executeRun(ctx, label, proxyCfg, selected, limiter, opts)
+		report, active := executeRun(ctx, label, proxyCfg, selected, limiter, opts, progress)
 		if !report.Complete {
 			exitCode = 3
 		}

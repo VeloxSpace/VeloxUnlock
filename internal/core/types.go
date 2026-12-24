@@ -3,7 +3,7 @@ package core
 import "time"
 
 // Version is overridden at release build time via -ldflags "-X github.com/VeloxSpace/VeloxUnlock/internal/core.Version=x.y.z".
-var Version = "2.0.1"
+var Version = "2.0.2"
 
 const (
 	SchemaVersion = "1.0"
@@ -132,7 +132,7 @@ type DiffRow struct {
 	Name   string  `json:"name"`
 	Direct *Result `json:"direct,omitempty"`
 	Proxy  *Result `json:"proxy,omitempty"`
-	Delta  string  `json:"delta"` // "=" | "↑" | "↓" | "⇄"
+	Delta  string  `json:"delta"` // "=" | "↑" | "↓" | "⇄" | "?" (either side ERROR)
 }
 
 // CompareReport is the top-level JSON structure for --compare mode.

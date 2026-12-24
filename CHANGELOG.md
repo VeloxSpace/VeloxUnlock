@@ -2,6 +2,14 @@
 
 All notable changes to VeloxUnlock are documented here.
 
+## [2.0.2] - 2026-12-25
+
+- Live progress counter on stderr (`[done/total] platform`), grouped tables (AI / Global Streaming / Asia-Pacific / IP & Network) with dividers and per-group subtotals.
+- 20 new probes (78 total): Google Play region check plus Apple TV+, ESPN+, X, Discord, Telegram, GitHub Copilot, Midjourney, ElevenLabs, Suno, WeTV, Youku, MangoTV, Deezer, Tidal, Epic Games, Xbox, PlayStation, Binance, Coinbase (homepage-only ones report `REACHABLE`/low).
+- Gemini verdict now follows the API location check over the web page (fixes direct false-positive and WARP false-ERROR); JP false negatives fixed for AbemaTV, DMM TV, Spotify, TikTok, YouTube Premium region extraction.
+- Compare delta shows `? ERROR` when either side errors instead of counting it as gained/degraded.
+- Watchdog scales by selected probe count, WARP discovery no longer eats watchdog time, egress audit runs in parallel with probes, cross-host redirect header stripping widened, Bash fallback validates presets and scales its watchdog.
+
 ## [2.0.1] - 2026-12-25
 
 - Full runs now finish within the watchdog: retries default to 0, egress audit is capped, watchdog scales by preset, and concurrency is limited per request.

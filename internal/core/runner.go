@@ -16,9 +16,17 @@ type Probe struct {
 	Run      func(ctx context.Context, client *Client) Result
 }
 
+// ProgressFunc is called after each probe finishes (done is 1-based count).
+type ProgressFunc func(done, total int, p Probe)
+
 // RunPool executes probes with bounded concurrency and true context cancellation.
 // Returns (results, peakConcurrency, complete, untestedIDs).
 func RunPool(ctx context.Context, probes []Probe, concurrency int, client *Client) ([]Result, int64, bool, []string) {
+	return RunPoolWithProgress(ctx, probes, concurrency, client, nil)
+}
+
+// RunPoolWithProgress is RunPool plus a per-probe completion callback (stderr progress).
+func RunPoolWithProgress(ctx context.Context, probes []Probe, concurrency int, client *Client, progress ProgressFunc) ([]Result, int64, bool, []string) {
 	if len(probes) == 0 {
 		return nil, 0, true, nil
 	}
@@ -39,6 +47,7 @@ func RunPool(ctx context.Context, probes []Probe, concurrency int, client *Clien
 
 	var inFlight atomic.Int64
 	var peak atomic.Int64
+	var doneCount atomic.Int64
 	var wg sync.WaitGroup
 	wg.Add(concurrency)
 
@@ -62,6 +71,9 @@ func RunPool(ctx context.Context, probes []Probe, concurrency int, client *Clien
 					completed[idx] = true
 				}
 				inFlight.Add(-1)
+				if progress != nil {
+					progress(int(doneCount.Add(1)), len(probes), probes[idx])
+				}
 			}
 		}()
 	}

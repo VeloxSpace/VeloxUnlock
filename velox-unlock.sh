@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2329
 # =============================================================================
-# VeloxUnlock v2.0.1 — Emergency Bash + curl Fallback by VeloxSpace
+# VeloxUnlock v2.0.2 — Emergency Bash + curl Fallback by VeloxSpace
 # Repository: https://github.com/VeloxSpace/VeloxUnlock
 # License: GNU AGPL-3.0 (c) 2026 VeloxSpace
 # NOTE: This script is a lightweight fallback ONLY. The Go binary (run.sh)
@@ -9,7 +9,7 @@
 # =============================================================================
 
 set -u
-VERSION="2.0.1"
+VERSION="2.0.2"
 OWNER="VeloxSpace"
 UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36"
 IOS_UA="ChatGPT/1.2025.120 (iOS 18.4; iPhone16,2; build 100420)"
@@ -22,7 +22,8 @@ SOCKS_LOCAL_DNS=0
 IP_MODE="auto"
 SOURCE_IP=""
 TIMEOUT=7
-WATCHDOG=45
+WATCHDOG=""
+WATCHDOG_SET=0
 CONCURRENCY=10
 FORMAT="table"
 SAVE_FILE=""
@@ -70,7 +71,7 @@ Network & Exit Guarantees:
   -m, -M <4|6|auto>       IP version (default: auto)
   -I <ip|iface>           Bind source IP or network interface
   -t, --timeout <sec>     Per-request hard timeout in seconds (default: 7)
-      --watchdog <sec>    Global hard watchdog timeout (default: 45)
+      --watchdog <sec>    Global hard watchdog timeout (default: 90 all / 120 compare / 45 others)
   -c, --concurrency <n>   Max concurrent probes (default: 10)
 
 Output:
@@ -96,7 +97,7 @@ while [[ $# -gt 0 ]]; do
     -m|-M|--ip-version) IP_MODE="${2:-auto}"; shift 2 ;;
     -I|--source-ip) SOURCE_IP="${2:-}"; shift 2 ;;
     -t|--timeout) TIMEOUT="${2:-7}"; shift 2 ;;
-    --watchdog) WATCHDOG="${2:-45}"; shift 2 ;;
+    --watchdog) WATCHDOG="${2:-45}"; WATCHDOG_SET=1; shift 2 ;;
     -c|--concurrency) CONCURRENCY="${2:-10}"; shift 2 ;;
     --json) FORMAT="json"; shift ;;
     --md|--markdown) FORMAT="md"; shift ;;
@@ -106,6 +107,24 @@ while [[ $# -gt 0 ]]; do
     *) echo "Unknown option: $1 (use --help)" >&2; exit 2 ;;
   esac
 done
+
+# Validate preset tokens exactly (no substring matching); invalid exits 2.
+_preset_lc="$(echo "$PRESET" | tr '[:upper:]' '[:lower:]')"
+IFS=',' read -ra _preset_tokens <<< "$_preset_lc"
+for _tok in "${_preset_tokens[@]}"; do
+  _tok="$(echo "$_tok" | tr -d '[:space:]')"
+  case "$_tok" in
+    all|quick|ai|media|global|globe|0|asia|apac|jp|tw|hk|kr|ip) ;;
+    *) echo "Preset error: invalid preset \"${_tok}\" (valid values: all, quick, ai, media, global, globe, 0, asia, apac, jp, tw, hk, kr, ip)" >&2; exit 2 ;;
+  esac
+done
+# Default watchdog scales with preset size (explicit --watchdog wins).
+if [[ "$WATCHDOG_SET" -eq 0 ]]; then
+  if [[ "$COMPARE" -eq 1 ]]; then WATCHDOG=120
+  elif [[ ",${_preset_lc}," == *",all,"* || ",${_preset_lc}," == *",media,"* ]]; then WATCHDOG=90
+  elif [[ ",${_preset_lc}," == *",ai,"* && ( ",${_preset_lc}," == *",global,"* || ",${_preset_lc}," == *",asia,"* ) ]]; then WATCHDOG=90
+  else WATCHDOG=45; fi
+fi
 
 command -v curl >/dev/null 2>&1 || { echo "Error: curl is required" >&2; exit 2; }
 TMP_DIR="$(mktemp -d 2>/dev/null || mktemp -d -t 'velox')"

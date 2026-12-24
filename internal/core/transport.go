@@ -593,12 +593,20 @@ func isSameOrigin(a, b *url.URL) bool {
 }
 
 func isSensitiveHeader(k string) bool {
-	switch strings.ToLower(k) {
-	case "authorization", "proxy-authorization", "cookie", "x-api-key":
+	lk := strings.ToLower(k)
+	switch lk {
+	case "authorization", "proxy-authorization", "cookie", "x-api-key", "api-key",
+		"x-goog-api-key", "x-auth-token", "x-access-token", "x-session-token",
+		"x-csrf-token", "x-xsrf-token", "anthropic-version":
 		return true
-	default:
-		return false
 	}
+	// Err on the side of stripping: any key/auth/token/secret/session-ish header.
+	for _, frag := range []string{"api-key", "apikey", "auth", "token", "secret", "password", "session", "credential"} {
+		if strings.Contains(lk, frag) {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *Client) doOnce(parentCtx context.Context, method, rawURL string, opts RequestOptions, timeout time.Duration, follow bool, maxRedir int) (*Response, error) {
