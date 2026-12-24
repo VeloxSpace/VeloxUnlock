@@ -1,0 +1,69 @@
+name: Release
+
+on:
+  push:
+    tags: [ 'v*' ]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - goos: linux
+            goarch: amd64
+          - goos: linux
+            goarch: arm64
+          - goos: darwin
+            goarch: amd64
+          - goos: darwin
+            goarch: arm64
+          - goos: windows
+            goarch: amd64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+      - name: Build & verify checksum
+        env:
+          CGO_ENABLED: '0'
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          ext=""
+          [ "$GOOS" = "windows" ] && ext=".exe"
+          out="velox-unlock-${GOOS}-${GOARCH}${ext}"
+          mkdir -p dist
+          go build -trimpath -ldflags="-s -w -X github.com/VeloxSpace/VeloxUnlock/internal/core.Version=${VERSION}" -o "dist/${out}" ./cmd/velox-unlock
+          (cd dist && sha256sum "${out}" > "${out}.sha256" && sha256sum -c "${out}.sha256")
+          if [ "$GOOS" = "linux" ] && [ "$GOARCH" = "amd64" ]; then
+            ver_out=$("./dist/${out}" --version)
+            echo "Built version: ${ver_out}"
+            echo "$ver_out" | grep -q "v${VERSION}"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bin-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: dist/*
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Verify all checksums match
+        run: |
+          cd dist
+          for s in *.sha256; do sha256sum -c "$s"; done
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true

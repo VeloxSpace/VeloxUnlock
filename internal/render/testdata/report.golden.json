@@ -1,0 +1,74 @@
+{
+  "schemaVersion": "1.0",
+  "version": "2.0.0",
+  "owner": "VeloxSpace",
+  "complete": false,
+  "untestedIds": [
+    "dazn"
+  ],
+  "label": "Direct",
+  "ipInfo": {
+    "exitIp": "198.51.100.1",
+    "exitFamily": "v4",
+    "cfWarp": "off",
+    "ipType": "ISP / Residential-like"
+  },
+  "results": [
+    {
+      "id": "netflix",
+      "group": "global",
+      "name": "Netflix",
+      "status": "UNLOCKED",
+      "region": "JP",
+      "ipVersion": "v4",
+      "confidence": "high",
+      "detail": "Full catalog (dual-ID)",
+      "evidence": "70143836=200(ok); 81280792=200(ok); 80018499=200(ok)",
+      "latencyMs": 120
+    },
+    {
+      "id": "niconico",
+      "group": "asia",
+      "subGroup": "jp",
+      "name": "NicoNico (JP)",
+      "status": "REACHABLE",
+      "ipVersion": "v4",
+      "confidence": "low",
+      "detail": "Reachable (playback unverified)",
+      "evidence": "method=homepage/cf-trace; trace=JP; http=200",
+      "latencyMs": 85
+    }
+  ],
+  "analysis": {
+    "counts": {
+      "unlocked": 1,
+      "partial": 0,
+      "reachable": 1,
+      "challenge": 0,
+      "regionBlock": 0,
+      "ipBlocked": 0,
+      "error": 0
+    },
+    "scores": {
+      "ai": null,
+      "global": 100,
+      "asia": null,
+      "consistency": 100
+    },
+    "regions": {
+      "Netflix": "JP"
+    },
+    "warnings": null,
+    "advice": [
+      "Clean egress"
+    ]
+  },
+  "meta": {
+    "probeCount": 2,
+    "elapsedMs": 210,
+    "requests": 5,
+    "peakConcurrency": 2,
+    "tlsFingerprint": "uTLS/Chrome131",
+    "timestamp": "2026-12-25T00:00:00Z"
+  }
+}

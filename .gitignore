@@ -1,0 +1,9 @@
+/dist/
+/velox-unlock
+/velox-unlock.exe
+*.log
+*.tmp
+/result.*
+/report.*
+.DS_Store
+Thumbs.db

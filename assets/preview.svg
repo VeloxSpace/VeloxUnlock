@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 470" width="920" height="470">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0B1120"/>
+      <stop offset="100%" stop-color="#111827"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#22D3EE"/>
+      <stop offset="50%" stop-color="#818CF8"/>
+      <stop offset="100%" stop-color="#34D399"/>
+    </linearGradient>
+    <style>
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace; font-size: 13px; }
+      .dim { fill: #64748B; }
+      .txt { fill: #E2E8F0; }
+      .cyan { fill: #22D3EE; font-weight: 600; }
+      .green { fill: #34D399; font-weight: 600; }
+      .yellow { fill: #FBBF24; font-weight: 600; }
+      .magenta { fill: #C084FC; font-weight: 600; }
+      .red { fill: #F87171; font-weight: 600; }
+      .bold { fill: #F8FAFC; font-weight: 700; }
+    </style>
+  </defs>
+
+  <!-- Outer window -->
+  <rect x="0" y="0" width="920" height="470" rx="14" fill="url(#bg)" stroke="#1E293B" stroke-width="1.5"/>
+  <!-- Top glow bar -->
+  <rect x="0" y="0" width="920" height="3" rx="1.5" fill="url(#accent)"/>
+  <!-- Title bar -->
+  <circle cx="26" cy="24" r="6" fill="#EF4444"/>
+  <circle cx="46" cy="24" r="6" fill="#F59E0B"/>
+  <circle cx="66" cy="24" r="6" fill="#10B981"/>
+  <text x="460" y="29" text-anchor="middle" class="mono dim" font-size="12">velox-unlock --warp --compare --verbose  (illustrative output)</text>
+  <line x1="0" y1="44" x2="920" y2="44" stroke="#1E293B" stroke-width="1"/>
+
+  <!-- Command -->
+  <text x="28" y="72" class="mono">
+    <tspan class="green">$</tspan>
+    <tspan class="txt"> ./velox-unlock --warp --compare</tspan>
+  </text>
+  <text x="28" y="94" class="mono dim">[VeloxUnlock] Auto-discovered socks5h://127.0.0.1:40000 (WARP=plus, colo=LAX)</text>
+
+  <!-- Banner box -->
+  <text x="28" y="122" class="mono cyan">╔══════════════════════════════════════════════════════════════════════════════╗</text>
+  <text x="28" y="140" class="mono cyan">║  VeloxUnlock v2.0.0 · by VeloxSpace · Direct vs Proxy / WARP Diff            ║</text>
+  <text x="28" y="158" class="mono cyan">╚══════════════════════════════════════════════════════════════════════════════╝</text>
+
+  <!-- Egress info -->
+  <text x="28" y="182" class="mono txt">  Direct : <tspan class="bold">203.0.113.10</tspan> (HK, Datacenter / IDC)     │  Scores: AI 25  Global 68</text>
+  <text x="28" y="202" class="mono txt">  Proxy  : <tspan class="bold">198.51.100.42</tspan> (US, WARP plus)           │  Scores: AI 94  Global 95</text>
+
+  <!-- Table header -->
+  <text x="28" y="232" class="mono bold">  Platform                 Direct               Proxy / WARP         Delta</text>
+  <text x="28" y="248" class="mono dim">  ────────────────────────────────────────────────────────────────────────────</text>
+
+  <!-- Rows -->
+  <text x="28" y="272" class="mono"><tspan class="txt">  ChatGPT (Web+App+API)    </tspan><tspan class="red">REGION [HK]          </tspan><tspan class="green">UNLOCK [US]          </tspan><tspan class="green">↑ GAINED</tspan></text>
+  <text x="28" y="294" class="mono"><tspan class="txt">  Claude (Web+API)         </tspan><tspan class="red">REGION [HK]          </tspan><tspan class="green">UNLOCK [US]          </tspan><tspan class="green">↑ GAINED</tspan></text>
+  <text x="28" y="316" class="mono"><tspan class="txt">  Google Gemini            </tspan><tspan class="red">REGION [HK]          </tspan><tspan class="green">UNLOCK [US]          </tspan><tspan class="green">↑ GAINED</tspan></text>
+  <text x="28" y="338" class="mono"><tspan class="txt">  Netflix (Dual-ID)        </tspan><tspan class="yellow">PARTIAL [HK]         </tspan><tspan class="green">UNLOCK [US]          </tspan><tspan class="green">↑ GAINED</tspan></text>
+  <text x="28" y="360" class="mono"><tspan class="txt">  Disney+ (BAMTECH)        </tspan><tspan class="green">UNLOCK [HK]          </tspan><tspan class="green">UNLOCK [US]          </tspan><tspan class="cyan">⇄ SHIFT</tspan></text>
+  <text x="28" y="382" class="mono"><tspan class="txt">  YouTube Premium          </tspan><tspan class="red">REGION [CN]          </tspan><tspan class="green">UNLOCK [US]          </tspan><tspan class="green">↑ GAINED</tspan></text>
+  <text x="28" y="404" class="mono"><tspan class="txt">  Reddit (IDC Risk)        </tspan><tspan class="magenta">SHIELD               </tspan><tspan class="green">UNLOCK [US]          </tspan><tspan class="green">↑ GAINED</tspan></text>
+
+  <line x1="28" y1="420" x2="892" y2="420" stroke="#1E293B" stroke-width="1"/>
+  <!-- Summary footer -->
+  <text x="28" y="444" class="mono">
+    <tspan class="txt">  Summary: </tspan>
+    <tspan class="green">+6 gained</tspan>
+    <tspan class="dim">  │  </tspan>
+    <tspan class="red">-0 degraded</tspan>
+    <tspan class="dim">  │  </tspan>
+    <tspan class="cyan">⇄1 shifted</tspan>
+    <tspan class="dim">  │  uTLS/Chrome  │  active sockets 0</tspan>
+  </text>
+</svg>
