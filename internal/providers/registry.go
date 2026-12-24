@@ -1,10 +1,14 @@
 package providers
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/VeloxSpace/VeloxUnlock/internal/core"
 )
+
+// ValidPresets lists every accepted preset name (order preserved for error messages).
+var ValidPresets = []string{"all", "quick", "ai", "media", "global", "globe", "0", "asia", "apac", "jp", "tw", "hk", "kr", "ip"}
 
 // AllProbes returns all 58 platform probes (excluding the egress IP/WARP audit).
 func AllProbes() []core.Probe {
@@ -15,8 +19,9 @@ func AllProbes() []core.Probe {
 	return out
 }
 
-// SelectProbes filters probes by comma-separated presets (all, quick, ai, media, global, asia, jp, tw, hk, kr, ip).
-func SelectProbes(preset string) []core.Probe {
+// SelectProbes validates and filters probes by comma-separated presets.
+// Any invalid token (including inside combinations like "ai,bogus") returns an error listing valid values.
+func SelectProbes(preset string) ([]core.Probe, error) {
 	all := AllProbes()
 	raw := strings.Split(strings.ToLower(strings.TrimSpace(preset)), ",")
 	var tokens []string
@@ -26,25 +31,28 @@ func SelectProbes(preset string) []core.Probe {
 		}
 	}
 	if len(tokens) == 0 {
-		return all
+		return nil, fmt.Errorf("empty preset (valid values: %s)", strings.Join(ValidPresets, ", "))
+	}
+
+	validSet := make(map[string]bool, len(ValidPresets))
+	for _, v := range ValidPresets {
+		validSet[v] = true
 	}
 	for _, t := range tokens {
-		if t == "all" {
-			return all
-		}
-		if t == "ip" {
-			return nil
-		}
-		if t == "quick" {
-			var q []core.Probe
-			for _, p := range all {
-				if p.Quick {
-					q = append(q, p)
-				}
-			}
-			return q
+		if !validSet[t] {
+			return nil, fmt.Errorf("invalid preset %q (valid values: %s)", t, strings.Join(ValidPresets, ", "))
 		}
 	}
+
+	for _, t := range tokens {
+		if t == "all" {
+			return all, nil
+		}
+		if t == "ip" && len(tokens) == 1 {
+			return nil, nil
+		}
+	}
+
 	picked := make(map[string]bool)
 	var out []core.Probe
 	add := func(p core.Probe) {
@@ -56,6 +64,10 @@ func SelectProbes(preset string) []core.Probe {
 	for _, t := range tokens {
 		for _, p := range all {
 			switch t {
+			case "quick":
+				if p.Quick {
+					add(p)
+				}
 			case "ai":
 				if p.Group == "ai" {
 					add(p)
@@ -79,8 +91,5 @@ func SelectProbes(preset string) []core.Probe {
 			}
 		}
 	}
-	if len(out) == 0 {
-		return all
-	}
-	return out
+	return out, nil
 }

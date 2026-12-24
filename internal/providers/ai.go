@@ -442,7 +442,7 @@ func aiProbes() []core.Probe {
 				return r
 			},
 		},
-		makeCFTraceProbe("sora", "ai", "", "OpenAI Sora", "https://sora.chatgpt.com/", core.OpenAIUnsupported, regexp.MustCompile(`(?i)not available in your country|unsupported_country`), core.StatusRegionBlock, "Unsupported region", false, false),
+		makeCFTraceProbe("sora", "ai", "", "OpenAI Sora", "https://sora.chatgpt.com/", core.OpenAIUnsupported, regexp.MustCompile(`(?i)not available in your country|unsupported_country`), core.StatusRegionBlock, "Unsupported region", false, true),
 		{
 			ID: "claude", Group: "ai", Name: "Claude (Web+API)", Quick: true,
 			Run: func(ctx context.Context, client *core.Client) core.Result {
@@ -505,16 +505,17 @@ func aiProbes() []core.Probe {
 				return r
 			},
 		},
-		makeCFTraceProbe("grok", "ai", "", "Grok (xAI)", "https://grok.com/", core.SanctionsRestricted, nil, "", "", true, false),
-		makeCFTraceProbe("perplexity", "ai", "", "Perplexity", "https://www.perplexity.ai/", core.SanctionsRestricted, nil, "", "", true, false),
-		makeCFTraceProbe("mistral", "ai", "", "Mistral AI", "https://chat.mistral.ai/", nil, nil, "", "", false, false),
-		makeCFTraceProbe("poe", "ai", "", "Poe", "https://poe.com/", nil, nil, "", "", false, false),
-		makeCFTraceProbe("aistudio", "ai", "", "Google AI Studio", "https://aistudio.google.com/", nil, regexp.MustCompile(`(?i)available-regions|not available in your country`), core.StatusRegionBlock, "Unsupported region", false, false),
-		makeCFTraceProbe("notebooklm", "ai", "", "Google NotebookLM", "https://notebooklm.google.com/", nil, regexp.MustCompile(`(?i)not available in your country|supported countries`), core.StatusRegionBlock, "Unsupported region", false, false),
-		makeCFTraceProbe("metaai", "ai", "", "Meta AI", "https://www.meta.ai/", nil, regexp.MustCompile(`(?i)not available in your country|Meta AI isn't available yet`), core.StatusRegionBlock, "Unsupported region", false, false),
-		makeCFTraceProbe("deepseek", "ai", "", "DeepSeek", "https://chat.deepseek.com/", nil, nil, "", "", false, false),
-		makeCFTraceProbe("kimi", "ai", "", "Kimi (Moonshot)", "https://kimi.moonshot.cn/", nil, nil, "", "", false, false),
-		makeCFTraceProbe("coze", "ai", "", "Coze", "https://www.coze.com/", nil, nil, "", "", false, false),
-		makeCFTraceProbe("huggingface", "ai", "", "HuggingFace", "https://huggingface.co/", nil, nil, "", "", false, false),
+		// Basic homepage/CF-trace probes: strictly REACHABLE (playback/entitlement unverified), confidence=low, excluded from totals & scores.
+		makeCFTraceProbe("grok", "ai", "", "Grok (xAI)", "https://grok.com/", core.SanctionsRestricted, nil, "", "", true, true),
+		makeCFTraceProbe("perplexity", "ai", "", "Perplexity", "https://www.perplexity.ai/", core.SanctionsRestricted, nil, "", "", true, true),
+		makeCFTraceProbe("mistral", "ai", "", "Mistral AI", "https://chat.mistral.ai/", nil, nil, "", "", false, true),
+		makeCFTraceProbe("poe", "ai", "", "Poe", "https://poe.com/", nil, nil, "", "", false, true),
+		makeCFTraceProbe("aistudio", "ai", "", "Google AI Studio", "https://aistudio.google.com/", nil, regexp.MustCompile(`(?i)available-regions|not available in your country`), core.StatusRegionBlock, "Unsupported region", false, true),
+		makeCFTraceProbe("notebooklm", "ai", "", "Google NotebookLM", "https://notebooklm.google.com/", nil, regexp.MustCompile(`(?i)not available in your country|supported countries`), core.StatusRegionBlock, "Unsupported region", false, true),
+		makeCFTraceProbe("metaai", "ai", "", "Meta AI", "https://www.meta.ai/", nil, regexp.MustCompile(`(?i)not available in your country|Meta AI isn't available yet`), core.StatusRegionBlock, "Unsupported region", false, true),
+		makeCFTraceProbe("deepseek", "ai", "", "DeepSeek", "https://chat.deepseek.com/", nil, nil, "", "", false, true),
+		makeCFTraceProbe("kimi", "ai", "", "Kimi (Moonshot)", "https://kimi.moonshot.cn/", nil, nil, "", "", false, true),
+		makeCFTraceProbe("coze", "ai", "", "Coze", "https://www.coze.com/", nil, nil, "", "", false, true),
+		makeCFTraceProbe("huggingface", "ai", "", "HuggingFace", "https://huggingface.co/", nil, nil, "", "", false, true),
 	}
 }

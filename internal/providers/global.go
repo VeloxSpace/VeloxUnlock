@@ -572,14 +572,15 @@ func globalProbes() []core.Probe {
 				return core.Result{ID: "wikipedia", Group: "global", Name: "Wikipedia Editability", Status: core.StatusError, Confidence: core.ConfidenceLow, Detail: fmt.Sprintf("HTTP %d", resp.Status), LatencyMs: lat}
 			},
 		},
-		makeCFTraceProbe("paramount", "global", "", "Paramount+", "https://www.paramountplus.com/", nil, regexp.MustCompile(`(?i)intl/|not available in your`), core.StatusRegionBlock, "Geo-restricted", false, false),
-		makeCFTraceProbe("hulu", "global", "", "Hulu", "https://www.hulu.com/", nil, regexp.MustCompile(`(?i)not available in your region`), core.StatusRegionBlock, "US only", false, false),
-		makeCFTraceProbe("peacock", "global", "", "Peacock", "https://www.peacocktv.com/", nil, regexp.MustCompile(`(?i)unavailable|not available in your region`), core.StatusRegionBlock, "Geo-restricted", false, false),
-		makeCFTraceProbe("discovery", "global", "", "Discovery+", "https://www.discoveryplus.com/", nil, regexp.MustCompile(`(?i)not available in your|unavailable`), core.StatusRegionBlock, "Geo-restricted", false, false),
-		makeCFTraceProbe("starz", "global", "", "Starz", "https://www.starz.com/", nil, regexp.MustCompile(`(?i)not available in your`), core.StatusRegionBlock, "Geo-restricted", false, false),
-		makeCFTraceProbe("tubi", "global", "", "Tubi TV", "https://tubitv.com/", nil, regexp.MustCompile(`(?i)unavailable in your region|not available`), core.StatusRegionBlock, "Geo-restricted", false, false),
-		makeCFTraceProbe("twitch", "global", "", "Twitch", "https://www.twitch.tv/", nil, nil, "", "", false, false),
-		makeCFTraceProbe("steam", "global", "", "Steam Store", "https://store.steampowered.com/", nil, nil, "", "", false, false),
-		makeCFTraceProbe("reddit", "global", "", "Reddit (IDC Risk)", "https://www.reddit.com/", nil, regexp.MustCompile(`(?i)whoa there, pardner|Your request has been blocked`), core.StatusIPBlocked, "IDC IP blocked", false, false),
+		// Basic homepage/CF-trace probes: strictly REACHABLE (playback/entitlement unverified), confidence=low, excluded from totals & scores.
+		makeCFTraceProbe("paramount", "global", "", "Paramount+", "https://www.paramountplus.com/", nil, regexp.MustCompile(`(?i)intl/|not available in your`), core.StatusRegionBlock, "Geo-restricted", false, true),
+		makeCFTraceProbe("hulu", "global", "", "Hulu", "https://www.hulu.com/", nil, regexp.MustCompile(`(?i)not available in your region`), core.StatusRegionBlock, "US only", false, true),
+		makeCFTraceProbe("peacock", "global", "", "Peacock", "https://www.peacocktv.com/", nil, regexp.MustCompile(`(?i)unavailable|not available in your region`), core.StatusRegionBlock, "Geo-restricted", false, true),
+		makeCFTraceProbe("discovery", "global", "", "Discovery+", "https://www.discoveryplus.com/", nil, regexp.MustCompile(`(?i)not available in your|unavailable`), core.StatusRegionBlock, "Geo-restricted", false, true),
+		makeCFTraceProbe("starz", "global", "", "Starz", "https://www.starz.com/", nil, regexp.MustCompile(`(?i)not available in your`), core.StatusRegionBlock, "Geo-restricted", false, true),
+		makeCFTraceProbe("tubi", "global", "", "Tubi TV", "https://tubitv.com/", nil, regexp.MustCompile(`(?i)unavailable in your region|not available`), core.StatusRegionBlock, "Geo-restricted", false, true),
+		makeCFTraceProbe("twitch", "global", "", "Twitch", "https://www.twitch.tv/", nil, nil, "", "", false, true),
+		makeCFTraceProbe("steam", "global", "", "Steam Store", "https://store.steampowered.com/", nil, nil, "", "", false, true),
+		makeCFTraceProbe("reddit", "global", "", "Reddit (IDC Risk)", "https://www.reddit.com/", nil, regexp.MustCompile(`(?i)whoa there, pardner|Your request has been blocked`), core.StatusIPBlocked, "IDC IP blocked", false, true),
 	}
 }

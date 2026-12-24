@@ -4,10 +4,12 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -16,7 +18,19 @@ import (
 	"github.com/VeloxSpace/VeloxUnlock/internal/render"
 )
 
-func parseFlags() core.Options {
+func defaultWatchdog(opts core.Options) time.Duration {
+	if opts.Compare {
+		return 120 * time.Second
+	}
+	for _, tok := range strings.Split(strings.ToLower(opts.Preset), ",") {
+		if strings.TrimSpace(tok) == "all" {
+			return 90 * time.Second
+		}
+	}
+	return 45 * time.Second
+}
+
+func parseFlags(args []string, stderr io.Writer) (core.Options, error) {
 	var (
 		opts       core.Options
 		timeoutSec int
@@ -29,40 +43,50 @@ func parseFlags() core.Options {
 		ipAlt      string
 	)
 
-	flag.StringVar(&opts.Preset, "preset", "all", "Probe preset: all|quick|ai|media|global|asia|jp|tw|hk|kr|ip")
-	flag.StringVar(&opts.Preset, "p", "all", "Alias for --preset")
-	flag.StringVar(&regionAlt, "region", "", "Alias for --preset")
-	flag.StringVar(&opts.Proxy, "proxy", "", "Proxy URL (prefer --proxy-file or VELOX_PROXY env when using passwords)")
-	flag.StringVar(&proxyAlt, "x", "", "Alias for --proxy")
-	flag.StringVar(&socksAlt, "socks5", "", "Alias for --proxy (remote DNS enabled by default)")
-	flag.StringVar(&opts.ProxyFile, "proxy-file", "", "Read proxy URL from file (avoids exposing passwords in ps)")
-	flag.BoolVar(&opts.AutoWarp, "warp", false, "Auto-discover local WARP / SOCKS5 proxy ports")
-	flag.BoolVar(&opts.Compare, "compare", false, "Side-by-side Direct vs Proxy/WARP comparison")
-	flag.BoolVar(&opts.SocksLocalDNS, "socks-local-dns", false, "Force local DNS lookup for SOCKS5")
-	flag.StringVar(&opts.IPVersion, "ip-version", "auto", "IP version: auto|4|6")
-	flag.StringVar(&ipAlt, "m", "", "Alias for --ip-version")
-	flag.StringVar(&opts.SourceIP, "I", "", "Bind local source IP address")
-	flag.IntVar(&timeoutSec, "timeout", 7, "Per-request hard timeout in seconds")
-	flag.IntVar(&timeoutSec, "t", 7, "Alias for --timeout")
-	flag.IntVar(&watchSec, "watchdog", 45, "Global hard watchdog timeout in seconds")
-	flag.IntVar(&opts.Concurrency, "concurrency", 10, "Max concurrent probes (1..24)")
-	flag.IntVar(&opts.Concurrency, "c", 10, "Alias for --concurrency")
-	flag.IntVar(&opts.Retries, "retries", 1, "Retries on transient timeout only (0..2)")
-	flag.BoolVar(&opts.NoUTLS, "no-utls", false, "Use Go stdlib TLS instead of Chrome uTLS fingerprint")
-	flag.BoolVar(&jsonOut, "json", false, "Output pure JSON to stdout (all logs/warnings go to stderr)")
-	flag.BoolVar(&mdOut, "md", false, "Output Markdown report")
-	flag.StringVar(&opts.Save, "save", "", "Save output to file")
-	flag.BoolVar(&opts.NoColor, "no-color", false, "Disable ANSI colors")
-	flag.BoolVar(&opts.Quiet, "quiet", false, "Suppress stderr status messages")
-	flag.BoolVar(&opts.Quiet, "q", false, "Alias for --quiet")
-	flag.BoolVar(&opts.Verbose, "verbose", false, "Show redacted evidence chain per probe")
-	flag.BoolVar(&opts.ProbeOnly, "probe-only", false, "Run egress IP/WARP audit only")
-	flag.BoolVar(&opts.ListProbes, "list", false, "List all available probes and exit")
-	flag.BoolVar(&opts.ShowHelp, "help", false, "Show help and exit")
-	flag.BoolVar(&opts.ShowHelp, "h", false, "Alias for --help")
-	flag.BoolVar(&opts.ShowVersion, "version", false, "Show version and exit")
-	flag.BoolVar(&opts.ShowVersion, "v", false, "Alias for --version")
-	flag.Parse()
+	fs := flag.NewFlagSet("velox-unlock", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.StringVar(&opts.Preset, "preset", "all", "Probe preset: all|quick|ai|media|global|asia|jp|tw|hk|kr|ip")
+	fs.StringVar(&opts.Preset, "p", "all", "Alias for --preset")
+	fs.StringVar(&regionAlt, "region", "", "Alias for --preset")
+	fs.StringVar(&opts.Proxy, "proxy", "", "Proxy URL (prefer --proxy-file or VELOX_PROXY env when using passwords)")
+	fs.StringVar(&proxyAlt, "x", "", "Alias for --proxy")
+	fs.StringVar(&socksAlt, "socks5", "", "Alias for --proxy (remote DNS enabled by default)")
+	fs.StringVar(&opts.ProxyFile, "proxy-file", "", "Read proxy URL from file (avoids exposing passwords in ps)")
+	fs.BoolVar(&opts.AutoWarp, "warp", false, "Auto-discover local WARP / SOCKS5 proxy ports")
+	fs.BoolVar(&opts.Compare, "compare", false, "Side-by-side Direct vs Proxy/WARP comparison")
+	fs.BoolVar(&opts.SocksLocalDNS, "socks-local-dns", false, "Force local DNS lookup for SOCKS5")
+	fs.StringVar(&opts.IPVersion, "ip-version", "auto", "IP version: auto|4|6")
+	fs.StringVar(&ipAlt, "m", "", "Alias for --ip-version")
+	fs.StringVar(&opts.SourceIP, "I", "", "Bind local source IP address")
+	fs.IntVar(&timeoutSec, "timeout", 7, "Per-request hard timeout in seconds")
+	fs.IntVar(&timeoutSec, "t", 7, "Alias for --timeout")
+	fs.IntVar(&watchSec, "watchdog", 0, "Global hard watchdog timeout in seconds (default: 90 all, 120 compare, 45 others)")
+	fs.IntVar(&opts.Concurrency, "concurrency", 10, "Max simultaneous HTTP requests across entire run (1..24)")
+	fs.IntVar(&opts.Concurrency, "c", 10, "Alias for --concurrency")
+	fs.IntVar(&opts.Retries, "retries", 0, "Retries on transient timeout only (0..2)")
+	fs.BoolVar(&opts.NoUTLS, "no-utls", false, "Use Go stdlib TLS instead of Chrome uTLS fingerprint")
+	fs.BoolVar(&jsonOut, "json", false, "Output pure JSON to stdout (all logs/warnings go to stderr)")
+	fs.BoolVar(&mdOut, "md", false, "Output Markdown report")
+	fs.StringVar(&opts.Save, "save", "", "Save output to file")
+	fs.BoolVar(&opts.NoColor, "no-color", false, "Disable ANSI colors")
+	fs.BoolVar(&opts.Quiet, "quiet", false, "Suppress stderr status messages")
+	fs.BoolVar(&opts.Quiet, "q", false, "Alias for --quiet")
+	fs.BoolVar(&opts.Verbose, "verbose", false, "Show redacted evidence chain per probe")
+	fs.BoolVar(&opts.ProbeOnly, "probe-only", false, "Run egress IP/WARP audit only")
+	fs.BoolVar(&opts.ListProbes, "list", false, "List all available probes and exit")
+	fs.BoolVar(&opts.ShowHelp, "help", false, "Show help and exit")
+	fs.BoolVar(&opts.ShowHelp, "h", false, "Alias for --help")
+	fs.BoolVar(&opts.ShowVersion, "version", false, "Show version and exit")
+	fs.BoolVar(&opts.ShowVersion, "v", false, "Alias for --version")
+
+	if err := fs.Parse(args); err != nil {
+		return opts, err
+	}
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "watchdog" {
+			opts.WatchdogSet = true
+		}
+	})
 
 	if regionAlt != "" {
 		opts.Preset = regionAlt
@@ -84,11 +108,6 @@ func parseFlags() core.Options {
 	} else if timeoutSec > 30 {
 		timeoutSec = 30
 	}
-	if watchSec < 5 {
-		watchSec = 5
-	} else if watchSec > 180 {
-		watchSec = 180
-	}
 	if opts.Concurrency < 1 {
 		opts.Concurrency = 1
 	} else if opts.Concurrency > 24 {
@@ -100,14 +119,23 @@ func parseFlags() core.Options {
 		opts.Retries = 2
 	}
 	opts.Timeout = time.Duration(timeoutSec) * time.Second
-	opts.Watchdog = time.Duration(watchSec) * time.Second
+	if opts.WatchdogSet {
+		if watchSec < 1 {
+			watchSec = 1
+		} else if watchSec > 300 {
+			watchSec = 300
+		}
+		opts.Watchdog = time.Duration(watchSec) * time.Second
+	} else {
+		opts.Watchdog = defaultWatchdog(opts)
+	}
 	opts.Format = "table"
 	if jsonOut {
 		opts.Format = "json"
 	} else if mdOut {
 		opts.Format = "md"
 	}
-	return opts
+	return opts, nil
 }
 
 func isTTY() bool {
@@ -118,23 +146,26 @@ func isTTY() bool {
 	return (fi.Mode() & os.ModeCharDevice) != 0
 }
 
-func executeRun(ctx context.Context, label string, proxyCfg *core.ProxyConfig, opts core.Options) (core.RunReport, int) {
+func executeRun(ctx context.Context, label string, proxyCfg *core.ProxyConfig, selected []core.Probe, limiter *core.Limiter, opts core.Options) (core.RunReport, int) {
 	start := time.Now()
 	client := core.NewClient(proxyCfg, opts.IPVersion, opts.SourceIP, opts.Timeout, opts.Retries, !opts.NoUTLS)
+	client.SetLimiter(limiter)
 	defer client.Close()
 
 	stopWatch := context.AfterFunc(ctx, func() { client.Close() })
 	defer stopWatch()
 
 	info, ipResults := providers.AuditIP(ctx, client, opts.IPVersion)
-	selected := providers.SelectProbes(opts.Preset)
-	probeResults, peak, complete, untested := core.RunPool(ctx, selected, opts.Concurrency, client)
+	probeResults, _, complete, untested := core.RunPool(ctx, selected, opts.Concurrency, client)
 
 	allResults := make([]core.Result, 0, len(ipResults)+len(probeResults))
 	allResults = append(allResults, ipResults...)
 	allResults = append(allResults, probeResults...)
 
-	// Redact evidence defensively even though individual probes avoid embedding secrets.
+	// Backfill inferred IP family on proxy-mode probes where TCP terminates at the proxy.
+	core.BackfillIPVersion(allResults, info.ExitFamily)
+
+	// Redact evidence defensively.
 	for i := range allResults {
 		allResults[i].Evidence = core.Redact(allResults[i].Evidence)
 	}
@@ -154,7 +185,7 @@ func executeRun(ctx context.Context, label string, proxyCfg *core.ProxyConfig, o
 			ProbeCount:      len(allResults),
 			ElapsedMs:       time.Since(start).Milliseconds(),
 			Requests:        client.RequestCount(),
-			PeakConcurrency: peak,
+			PeakConcurrency: limiter.Peak(),
 			TLSFingerprint:  client.TLSMode(),
 			Timestamp:       time.Now().UTC().Format(time.RFC3339),
 		},
@@ -163,65 +194,85 @@ func executeRun(ctx context.Context, label string, proxyCfg *core.ProxyConfig, o
 	return report, client.ActiveConns()
 }
 
-func main() {
-	opts := parseFlags()
+func run(args []string, stdout, stderr io.Writer) int {
+	opts, err := parseFlags(args, stderr)
+	if err != nil {
+		return 2
+	}
 	if opts.ShowHelp {
-		fmt.Printf("VeloxUnlock v%s — by %s (%s)\n", core.Version, core.Owner, core.RepoURL)
-		fmt.Println("Go edition with Chrome uTLS (131), native SOCKS5h/WARP, zero residue, and AGPL-3.0 license.")
-		fmt.Println()
-		flag.PrintDefaults()
-		return
+		fmt.Fprintf(stdout, "VeloxUnlock v%s — by %s (%s)\n", core.Version, core.Owner, core.RepoURL)
+		fmt.Fprintln(stdout, "Go edition with Chrome 131 uTLS, request-level concurrency limit, native SOCKS5h/WARP, and AGPL-3.0.")
+		fmt.Fprintf(stdout, "Valid presets: %s\n", strings.Join(providers.ValidPresets, ", "))
+		return 0
 	}
 	if opts.ShowVersion {
-		fmt.Printf("VeloxUnlock v%s by %s\n", core.Version, core.Owner)
-		return
+		fmt.Fprintf(stdout, "VeloxUnlock v%s by %s\n", core.Version, core.Owner)
+		return 0
 	}
 	if opts.ListProbes {
 		for _, p := range providers.AllProbes() {
-			fmt.Printf("%-7s %-18s %s\n", p.Group, p.ID, p.Name)
+			fmt.Fprintf(stdout, "%-7s %-18s %s\n", p.Group, p.ID, p.Name)
 		}
-		return
+		return 0
 	}
 	if opts.IPVersion != "auto" && opts.IPVersion != "4" && opts.IPVersion != "6" {
-		fmt.Fprintf(os.Stderr, "Invalid IP version %q (expected auto, 4, or 6)\n", opts.IPVersion)
-		os.Exit(2)
+		fmt.Fprintf(stderr, "Invalid IP version %q (expected auto, 4, or 6)\n", opts.IPVersion)
+		return 2
+	}
+
+	selected, err := providers.SelectProbes(opts.Preset)
+	if err != nil {
+		fmt.Fprintf(stderr, "Preset error: %v\n", err)
+		return 2
 	}
 
 	proxyCfg, inlineCredWarn, err := core.LoadProxyConfig(opts.Proxy, opts.ProxyFile, opts.SocksLocalDNS)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Proxy error: %s\n", core.Redact(err.Error()))
-		os.Exit(2)
+		fmt.Fprintf(stderr, "Proxy error: %s\n", core.Redact(err.Error()))
+		return 2
 	}
 	if inlineCredWarn && !opts.Quiet {
-		fmt.Fprintln(os.Stderr, "[VeloxUnlock] Warning: inline proxy credentials in CLI flags may be visible in ps. Prefer --proxy-file or VELOX_PROXY/VELOX_PROXY_USER/VELOX_PROXY_PASS.")
+		fmt.Fprintln(stderr, "[VeloxUnlock] Warning: inline proxy credentials in CLI flags may be visible in ps. Prefer --proxy-file or VELOX_PROXY/VELOX_PROXY_USER/VELOX_PROXY_PASS.")
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), opts.Watchdog)
 	defer cancel()
 
-	sigCh := make(chan os.Signal, 1)
+	// Graceful first Ctrl+C: cancel context, print partial report (complete=false), exit 130.
+	// Second Ctrl+C forces immediate exit.
+	var interrupted atomic.Bool
+	sigCh := make(chan os.Signal, 2)
 	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+	doneSig := make(chan struct{})
+	defer func() {
+		signal.Stop(sigCh)
+		close(doneSig)
+	}()
 	go func() {
 		select {
 		case sig := <-sigCh:
+			interrupted.Store(true)
 			cancel()
 			if !opts.Quiet {
-				fmt.Fprintf(os.Stderr, "\n[VeloxUnlock] Caught %s; cleaning up sockets and exiting.\n", sig)
+				fmt.Fprintf(stderr, "\n[VeloxUnlock] Caught %s; finishing partial report (press Ctrl+C again to force quit).\n", sig)
 			}
-			os.Exit(130)
-		case <-ctx.Done():
+			select {
+			case <-sigCh:
+				os.Exit(130)
+			case <-doneSig:
+			}
+		case <-doneSig:
 		}
 	}()
-	defer signal.Stop(sigCh)
 
 	if proxyCfg == nil && (opts.AutoWarp || opts.Compare) {
 		if !opts.Quiet && opts.Format == "table" {
-			fmt.Fprintln(os.Stderr, "[VeloxUnlock] Auto-discovering local WARP / SOCKS5 proxy...")
+			fmt.Fprintln(stderr, "[VeloxUnlock] Auto-discovering local WARP / SOCKS5 proxy...")
 		}
 		found := core.DiscoverWarpProxy(ctx, opts.Timeout, !opts.NoUTLS)
 		if found == nil {
-			fmt.Fprintln(os.Stderr, "No reachable local WARP/SOCKS5 proxy found (40000/10808/10809/7890/1080/2080). Use --socks5, --proxy-file, or VELOX_PROXY.")
-			os.Exit(2)
+			fmt.Fprintln(stderr, "No reachable local WARP/SOCKS5 proxy found (40000/10808/10809/7890/1080/2080). Use --socks5, --proxy-file, or VELOX_PROXY.")
+			return 2
 		}
 		proxyCfg = found.Proxy
 		if !opts.Quiet && opts.Format == "table" {
@@ -229,10 +280,12 @@ func main() {
 			if found.IsWarp {
 				mode = "WARP=" + found.WarpMode
 			}
-			fmt.Fprintf(os.Stderr, "[VeloxUnlock] Connected to %s (egress %s, %s, %s)\n", proxyCfg.SafeDisplayProxy(), found.ExitIP, mode, found.Loc)
+			fmt.Fprintf(stderr, "[VeloxUnlock] Connected to %s (egress %s, %s, %s)\n", proxyCfg.SafeDisplayProxy(), found.ExitIP, mode, found.Loc)
 		}
 	}
 
+	// Shared request-level limiter guarantees Direct + Proxy combined requests <= --concurrency.
+	limiter := core.NewLimiter(opts.Concurrency)
 	useColor := !opts.NoColor && isTTY()
 	var output string
 	exitCode := 0
@@ -245,8 +298,14 @@ func main() {
 			activeD, activeP int
 		)
 		wg.Add(2)
-		go func() { defer wg.Done(); directReport, activeD = executeRun(ctx, "Direct", nil, opts) }()
-		go func() { defer wg.Done(); proxyReport, activeP = executeRun(ctx, "Proxy / WARP", proxyCfg, opts) }()
+		go func() {
+			defer wg.Done()
+			directReport, activeD = executeRun(ctx, "Direct", nil, selected, limiter, opts)
+		}()
+		go func() {
+			defer wg.Done()
+			proxyReport, activeP = executeRun(ctx, "Proxy / WARP", proxyCfg, selected, limiter, opts)
+		}()
 		wg.Wait()
 
 		var warnings []string
@@ -258,7 +317,7 @@ func main() {
 		}
 		if opts.Format == "json" {
 			for _, w := range warnings {
-				fmt.Fprintln(os.Stderr, "[VeloxUnlock] Warning:", w)
+				fmt.Fprintln(stderr, "[VeloxUnlock] Warning:", w)
 			}
 		}
 
@@ -294,7 +353,7 @@ func main() {
 		if proxyCfg != nil {
 			label = fmt.Sprintf("Proxy (%s:%d)", proxyCfg.Host, proxyCfg.Port)
 		}
-		report, active := executeRun(ctx, label, proxyCfg, opts)
+		report, active := executeRun(ctx, label, proxyCfg, selected, limiter, opts)
 		if !report.Complete {
 			exitCode = 3
 		}
@@ -309,18 +368,25 @@ func main() {
 	}
 
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "[VeloxUnlock] Render error: %s\n", core.Redact(err.Error()))
-		os.Exit(1)
+		fmt.Fprintf(stderr, "[VeloxUnlock] Render error: %s\n", core.Redact(err.Error()))
+		return 1
 	}
-	fmt.Println(strings.TrimRight(output, "\n"))
+	fmt.Fprintln(stdout, strings.TrimRight(output, "\n"))
 	if opts.Save != "" {
 		if wErr := os.WriteFile(opts.Save, []byte(output+"\n"), 0o644); wErr != nil {
-			fmt.Fprintf(os.Stderr, "[VeloxUnlock] Failed to save %s: %v\n", opts.Save, wErr)
-			os.Exit(1)
+			fmt.Fprintf(stderr, "[VeloxUnlock] Failed to save %s: %v\n", opts.Save, wErr)
+			return 1
 		}
 	}
-	if ctx.Err() == context.DeadlineExceeded {
-		os.Exit(3)
+	if interrupted.Load() {
+		return 130
 	}
-	os.Exit(exitCode)
+	if ctx.Err() == context.DeadlineExceeded {
+		return 3
+	}
+	return exitCode
+}
+
+func main() {
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }

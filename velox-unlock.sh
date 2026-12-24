@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2329
 # =============================================================================
-# VeloxUnlock v2.0.0 — Emergency Bash + curl Fallback by VeloxSpace
+# VeloxUnlock v2.0.1 — Emergency Bash + curl Fallback by VeloxSpace
 # Repository: https://github.com/VeloxSpace/VeloxUnlock
 # License: GNU AGPL-3.0 (c) 2026 VeloxSpace
 # NOTE: This script is a lightweight fallback ONLY. The Go binary (run.sh)
-#       is the canonical implementation (uTLS Chrome133, exact API parsers, JSON v1).
+#       is the canonical implementation (uTLS Chrome131, exact API parsers, JSON v1).
 # =============================================================================
 
 set -u
-VERSION="2.0.0"
+VERSION="2.0.1"
 OWNER="VeloxSpace"
 UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36"
 IOS_UA="ChatGPT/1.2025.120 (iOS 18.4; iPhone16,2; build 100420)"
@@ -200,8 +201,8 @@ discover_warp() {
 
 probe_chatgpt() {
   local out="$1" d="$TMP_DIR/cg_$$"; mkdir -p "$d"
-  local t_m w_m i_m a_m
-  t_m=$(fetch "https://chatgpt.com/cdn-cgi/trace" "$d/tb" "$d/th")
+  local w_m i_m a_m
+  fetch "https://chatgpt.com/cdn-cgi/trace" "$d/tb" "$d/th" >/dev/null
   w_m=$(fetch "https://chatgpt.com/" "$d/wb" "$d/wh")
   i_m=$(fetch "https://ios.chat.openai.com/public-api/mobile/server_status/v1" "$d/ib" "$d/ih" -A "$IOS_UA" -H "Accept: application/json")
   a_m=$(fetch "https://api.openai.com/v1/models" "$d/ab" "$d/ah" -H "Accept: application/json")
@@ -236,8 +237,8 @@ probe_chatgpt() {
 
 probe_claude() {
   local out="$1" d="$TMP_DIR/cl_$$"; mkdir -p "$d"
-  local t_m w_m a_m
-  t_m=$(fetch "https://claude.ai/cdn-cgi/trace" "$d/tb" "$d/th")
+  local w_m a_m
+  fetch "https://claude.ai/cdn-cgi/trace" "$d/tb" "$d/th" >/dev/null
   w_m=$(fetch "https://claude.ai/login" "$d/wb" "$d/wh")
   a_m=$(fetch "https://api.anthropic.com/v1/messages" "$d/ab" "$d/ah" -X POST -H "Content-Type: application/json" -H "anthropic-version: 2023-06-01" -d '{}')
   local loc wc ac lat cf w_s="err" a_s="err"
@@ -272,8 +273,11 @@ probe_gemini() {
   if echo "$eff" | grep -qi 'sorry/index'; then write_res "$out" ai gemini "Google Gemini" CHALLENGE "${a3:-}" high "$lat" "Google captcha" "web=${wc}"
   elif echo "$eff" | grep -qi 'google\.com\.hk'; then write_res "$out" ai gemini "Google Gemini" REGION_BLOCK "HK" high "$lat" "Redirected to HK" "web=${wc}"
   elif grep -qi 'User location is not supported' "$d/ab" 2>/dev/null; then
-    [[ "$wc" =~ ^[23] ]] && write_res "$out" ai gemini "Google Gemini" PARTIAL "${a3:-}" high "$lat" "Web only (API blocked)" "reg=${a3}" \
-      || write_res "$out" ai gemini "Google Gemini" REGION_BLOCK "${a3:-}" high "$lat" "API geo-blocked" "reg=${a3}"
+    if [[ "$wc" =~ ^[23] ]]; then
+      write_res "$out" ai gemini "Google Gemini" PARTIAL "${a3:-}" high "$lat" "Web only (API blocked)" "reg=${a3}"
+    else
+      write_res "$out" ai gemini "Google Gemini" REGION_BLOCK "${a3:-}" high "$lat" "API geo-blocked" "reg=${a3}"
+    fi
   elif [[ "$a3" == "CHN" || "$a3" == "HKG" || "$a3" == "RUS" || "$a3" == "MAC" ]]; then
     write_res "$out" ai gemini "Google Gemini" REGION_BLOCK "$a3" high "$lat" "Unsupported (${a3})" "reg=${a3}"
   elif [[ "$wc" =~ ^[23] ]]; then
@@ -294,7 +298,7 @@ probe_copilot() {
   elif [[ "$code" == "403" ]]; then
     write_res "$out" ai copilot "Microsoft Copilot" REGION_BLOCK "" high "$lat" "Unsupported (403)" "http=403"
   elif [[ "$code" == "200" ]]; then
-    reg=$(grep -oiE '"regionCode":"[A-Za-z]{2}"' "$d/b" 2>/dev/null | head -n1 | grep -oiE '[A-Za-z]{2}$' | tr 'a-z' 'A-Z' || true)
+    reg=$(grep -oiE '"regionCode":"[A-Za-z]{2}"' "$d/b" 2>/dev/null | head -n1 | grep -oiE '[A-Za-z]{2}$' | tr '[:lower:]' '[:upper:]' || true)
     write_res "$out" ai copilot "Microsoft Copilot" UNLOCKED "${reg:-}" high "$lat" "API unlocked" "regionCode=${reg}"
   else
     write_res "$out" ai copilot "Microsoft Copilot" ERROR "" low "$lat" "HTTP ${code}" "http=${code}"
@@ -310,7 +314,7 @@ probe_netflix() {
   mo=$(fetch "https://www.netflix.com/title/80018499" "$d/o" "$d/oh")
   ca="${ma%%|*}"; cb="${mb%%|*}"; co="${mo%%|*}"; lat=$(time_to_ms "${ma##*|}")
   ua=$(echo "$ma" | cut -d'|' -f2); ub=$(echo "$mb" | cut -d'|' -f2); uo=$(echo "$mo" | cut -d'|' -f2)
-  reg=$(echo "$ua $ub $uo" | grep -oiE 'netflix\.com/[a-z]{2}(-[a-z]{2})?/title/' | head -n1 | sed -E 's|.*netflix\.com/([a-z]{2}).*|\1|' | tr 'a-z' 'A-Z' || true)
+  reg=$(echo "$ua $ub $uo" | grep -oiE 'netflix\.com/[a-z]{2}(-[a-z]{2})?/title/' | head -n1 | sed -E 's|.*netflix\.com/([a-z]{2}).*|\1|' | tr '[:lower:]' '[:upper:]' || true)
   local ao=0 bo=0 oo=0
   [[ "$ca" == "200" ]] && ! grep -qiE 'Oh no!|page cannot be found' "$d/a" && ao=1
   [[ "$cb" == "200" ]] && ! grep -qiE 'Oh no!|page cannot be found' "$d/b" && bo=1
@@ -383,7 +387,7 @@ probe_dazn() {
     -H "Content-Type: application/json" \
     -d '{"LandingPageKey":"generic","Languages":"en-US,en","Platform":"web","PlatformAttributes":{},"Manufacturer":"","PromoCode":"","Version":"2"}')
   code="${meta%%|*}"; lat=$(time_to_ms "${meta##*|}")
-  cc=$(grep -oiE '"geolocatedCountry":"[A-Za-z]{2}"' "$d/b" 2>/dev/null | head -n1 | grep -oiE '[A-Za-z]{2}$' | tr 'a-z' 'A-Z' || true)
+  cc=$(grep -oiE '"geolocatedCountry":"[A-Za-z]{2}"' "$d/b" 2>/dev/null | head -n1 | grep -oiE '[A-Za-z]{2}$' | tr '[:lower:]' '[:upper:]' || true)
   if [[ "$code" == "403" ]]; then write_res "$out" global dazn "DAZN" IP_BLOCKED "" high "$lat" "IP blocked (403)" "http=403"
   elif grep -q '"isAllowed":true' "$d/b" 2>/dev/null; then write_res "$out" global dazn "DAZN" UNLOCKED "${cc:-}" high "$lat" "Startup API unlocked" "cc=${cc}"
   elif grep -q '"isAllowed":false' "$d/b" 2>/dev/null; then write_res "$out" global dazn "DAZN" REGION_BLOCK "${cc:-}" high "$lat" "Unsupported region" "cc=${cc}"
@@ -408,7 +412,7 @@ probe_apple() {
   local out="$1" d="$TMP_DIR/ap_$$"; mkdir -p "$d"
   local meta lat reg
   meta=$(fetch "https://gspe1-ssl.ls.apple.com/pep/gcc" "$d/b" "$d/h")
-  lat=$(time_to_ms "${meta##*|}"); reg=$(tr -d '[:space:]' < "$d/b" 2>/dev/null | tr 'a-z' 'A-Z')
+  lat=$(time_to_ms "${meta##*|}"); reg=$(tr -d '[:space:]' < "$d/b" 2>/dev/null | tr '[:lower:]' '[:upper:]')
   if [[ "$reg" =~ ^[A-Z]{2}$ ]]; then write_res "$out" global apple "Apple Region (pep/gcc)" UNLOCKED "$reg" high "$lat" "Region: ${reg}" "raw=${reg}"
   else write_res "$out" global apple "Apple Region (pep/gcc)" ERROR "" low "$lat" "Unparsed" ""; fi
   rm -rf "$d"
@@ -473,15 +477,15 @@ probe_dmm() {
 
 probe_bahamut() {
   local out="$1" d="$TMP_DIR/bh_$$"; mkdir -p "$d"
-  local m1 dev m2 sn2 m3 sn3 lat
+  local m1 dev sn2 sn3 lat
   m1=$(fetch "https://ani.gamer.com.tw/ajax/getdeviceid.php" "$d/b1" "$d/h1" -H "Accept: application/json")
   lat=$(time_to_ms "${m1##*|}")
   dev=$(grep -oE '"deviceid":"[^"]+"' "$d/b1" 2>/dev/null | head -n1 | sed -E 's/"deviceid":"([^"]+)"/\1/' || true)
   if [[ -z "$dev" ]]; then write_res "$out" asia bahamut "Bahamut Anime (TW)" REGION_BLOCK "" high "$lat" "Blocked / challenge" "no deviceid"; rm -rf "$d"; return; fi
-  m2=$(fetch "https://ani.gamer.com.tw/ajax/token.php?adID=89422&sn=37783&device=${dev}" "$d/b2" "$d/h2" -H "Accept: application/json")
+  fetch "https://ani.gamer.com.tw/ajax/token.php?adID=89422&sn=37783&device=${dev}" "$d/b2" "$d/h2" -H "Accept: application/json" >/dev/null
   sn2=$(grep -oE '"animeSn":[0-9]+' "$d/b2" 2>/dev/null | grep -oE '[0-9]+' || echo 0)
   if [[ "${sn2:-0}" -eq 0 ]]; then write_res "$out" asia bahamut "Bahamut Anime (TW)" REGION_BLOCK "" high "$lat" "Unauthorized (non-TW)" "sn2=0"; rm -rf "$d"; return; fi
-  m3=$(fetch "https://ani.gamer.com.tw/ajax/token.php?adID=89422&sn=38832&device=${dev}" "$d/b3" "$d/h3" -H "Accept: application/json")
+  fetch "https://ani.gamer.com.tw/ajax/token.php?adID=89422&sn=38832&device=${dev}" "$d/b3" "$d/h3" -H "Accept: application/json" >/dev/null
   sn3=$(grep -oE '"animeSn":[0-9]+' "$d/b3" 2>/dev/null | grep -oE '[0-9]+' || echo 0)
   if [[ "${sn3:-0}" -gt 0 ]]; then write_res "$out" asia bahamut "Bahamut Anime (TW)" UNLOCKED "TW" high "$lat" "TW full unlock" "sn2=${sn2}; sn3=${sn3}"
   else write_res "$out" asia bahamut "Bahamut Anime (TW)" PARTIAL "" high "$lat" "Partial (non-TW)" "sn2=${sn2}; sn3=0"; fi
@@ -522,7 +526,7 @@ run_suite() {
   write_res "$res_dir/00_warp.res" ip cf-warp "Cloudflare WARP" "$st" "${loc:-}" high 0 "$msg" "ip=${ip}; warp=${warp}; colo=${colo}"
 
   local tasks=() want_ai=0 want_global=0 want_asia=0 want_quick=0 want_jp=0 want_tw=0 want_hk=0 want_kr=0
-  case ",$(echo "$PRESET" | tr 'A-Z' 'a-z')," in
+  case ",$(echo "$PRESET" | tr '[:upper:]' '[:lower:]')," in
     *,all,*) want_ai=1; want_global=1; want_asia=1 ;;
     *,ip,*) ;;
     *,quick,*) want_quick=1 ;;
@@ -619,7 +623,7 @@ run_suite() {
       name="${r%%|*}"; r="${r#*|}"
       url="${r%%|*}"; r="${r#*|}"
       key="${r##*|}"
-      re="${r%|${key}}"
+      re="${r%|"${key}"}"
       probe_generic "$res_dir/${key}.res" "$grp" "$id" "$name" "$url" "$re" &
     fi
     CHILD_PIDS+=($!)

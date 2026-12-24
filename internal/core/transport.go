@@ -135,9 +135,23 @@ type Client struct {
 	timeout     time.Duration
 	retries     int
 	useUTLS     bool
+	limiter     *Limiter
 	requests    atomic.Int64
 	connsMu     sync.Mutex
 	activeConns map[net.Conn]struct{}
+}
+
+// SetLimiter attaches a shared request-level concurrency limiter.
+func (c *Client) SetLimiter(l *Limiter) {
+	c.limiter = l
+}
+
+// PeakConcurrency returns the true peak simultaneous HTTP requests observed by the limiter.
+func (c *Client) PeakConcurrency() int64 {
+	if c.limiter != nil {
+		return c.limiter.Peak()
+	}
+	return 0
 }
 
 // NewClient constructs a single reusable client bound to one egress configuration.
@@ -458,6 +472,16 @@ func (c *Client) dialSOCKS5(ctx context.Context, targetAddr string) (net.Conn, e
 	return conn, nil
 }
 
+// bufferedConn preserves any bytes already read into bufio.Reader during HTTP proxy CONNECT handshake.
+type bufferedConn struct {
+	net.Conn
+	r *bufio.Reader
+}
+
+func (bc *bufferedConn) Read(p []byte) (int, error) {
+	return bc.r.Read(p)
+}
+
 func (c *Client) dialHTTPProxy(ctx context.Context, targetAddr string) (net.Conn, error) {
 	proxyAddr := net.JoinHostPort(c.proxy.Host, strconv.Itoa(c.proxy.Port))
 	conn, err := c.baseDialer(true).DialContext(ctx, "tcp", proxyAddr)
@@ -498,7 +522,7 @@ func (c *Client) dialHTTPProxy(ctx context.Context, targetAddr string) (net.Conn
 		_ = conn.Close()
 		return nil, fmt.Errorf("HTTP proxy CONNECT failed: %s", resp.Status)
 	}
-	return conn, nil
+	return &bufferedConn{Conn: conn, r: br}, nil
 }
 
 func ipFamilyFromAddr(addr net.Addr) string {
@@ -561,6 +585,22 @@ func (c *Client) Do(parentCtx context.Context, rawURL string, opts RequestOption
 	return nil, errors.New(Redact(lastErr.Error()))
 }
 
+func isSameOrigin(a, b *url.URL) bool {
+	if a == nil || b == nil {
+		return false
+	}
+	return strings.EqualFold(a.Scheme, b.Scheme) && strings.EqualFold(a.Host, b.Host)
+}
+
+func isSensitiveHeader(k string) bool {
+	switch strings.ToLower(k) {
+	case "authorization", "proxy-authorization", "cookie", "x-api-key":
+		return true
+	default:
+		return false
+	}
+}
+
 func (c *Client) doOnce(parentCtx context.Context, method, rawURL string, opts RequestOptions, timeout time.Duration, follow bool, maxRedir int) (*Response, error) {
 	ctx, cancel := context.WithTimeout(parentCtx, timeout)
 	defer cancel()
@@ -575,15 +615,27 @@ func (c *Client) doOnce(parentCtx context.Context, method, rawURL string, opts R
 	}
 	ctx = httptrace.WithClientTrace(ctx, trace)
 
+	curMethod := method
+	curBody := opts.Body
+	curHeaders := make(map[string]string, len(opts.Headers))
+	for k, v := range opts.Headers {
+		curHeaders[k] = v
+	}
+
 	currentURL := rawURL
 	chain := []string{currentURL}
 	for hop := 0; hop <= maxRedir; hop++ {
-		var bodyReader io.Reader
-		if opts.Body != "" {
-			bodyReader = bytes.NewBufferString(opts.Body)
+		if err := c.limiter.Acquire(ctx); err != nil {
+			return nil, err
 		}
-		req, err := http.NewRequestWithContext(ctx, method, currentURL, bodyReader)
+
+		var bodyReader io.Reader
+		if curBody != "" {
+			bodyReader = bytes.NewBufferString(curBody)
+		}
+		req, err := http.NewRequestWithContext(ctx, curMethod, currentURL, bodyReader)
 		if err != nil {
+			c.limiter.Release()
 			return nil, err
 		}
 		req.Close = true
@@ -591,12 +643,13 @@ func (c *Client) doOnce(parentCtx context.Context, method, rawURL string, opts R
 		req.Header.Set("Accept", "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8")
 		req.Header.Set("Accept-Language", "en-US,en;q=0.9")
 		req.Header.Set("Accept-Encoding", "gzip")
-		for k, v := range opts.Headers {
+		for k, v := range curHeaders {
 			req.Header.Set(k, v)
 		}
 
 		resp, err := c.httpClient.Do(req)
 		if err != nil {
+			c.limiter.Release()
 			return nil, err
 		}
 		c.requests.Add(1)
@@ -604,12 +657,30 @@ func (c *Client) doOnce(parentCtx context.Context, method, rawURL string, opts R
 		loc := resp.Header.Get("Location")
 		if follow && loc != "" && (resp.StatusCode == 301 || resp.StatusCode == 302 || resp.StatusCode == 303 || resp.StatusCode == 307 || resp.StatusCode == 308) {
 			_ = resp.Body.Close()
+			c.limiter.Release()
 			if hop >= maxRedir {
 				return nil, fmt.Errorf("too many redirects (>%d)", maxRedir)
 			}
 			base, err := url.Parse(currentURL)
 			if err == nil {
 				if next, err := base.Parse(loc); err == nil {
+					if !isSameOrigin(base, next) {
+						for k := range curHeaders {
+							if isSensitiveHeader(k) {
+								delete(curHeaders, k)
+							}
+						}
+					}
+					if resp.StatusCode == http.StatusSeeOther || ((resp.StatusCode == http.StatusMovedPermanently || resp.StatusCode == http.StatusFound) && curMethod == http.MethodPost) {
+						curMethod = http.MethodGet
+						curBody = ""
+						for k := range curHeaders {
+							lk := strings.ToLower(k)
+							if lk == "content-length" || lk == "content-type" {
+								delete(curHeaders, k)
+							}
+						}
+					}
 					currentURL = next.String()
 					chain = append(chain, currentURL)
 					continue
@@ -620,6 +691,7 @@ func (c *Client) doOnce(parentCtx context.Context, method, rawURL string, opts R
 		limited := io.LimitReader(resp.Body, MaxBodyBytes+1)
 		rawBytes, readErr := io.ReadAll(limited)
 		_ = resp.Body.Close()
+		c.limiter.Release()
 		if readErr != nil && len(rawBytes) == 0 {
 			return nil, readErr
 		}
@@ -663,6 +735,9 @@ func (c *Client) doOnce(parentCtx context.Context, method, rawURL string, opts R
 	}
 	return nil, fmt.Errorf("too many redirects (>%d)", maxRedir)
 }
+
+// IntPtr returns a pointer to an int literal.
+func IntPtr(n int) *int { return &n }
 
 // Get is a convenience wrapper for GET requests.
 func (c *Client) Get(ctx context.Context, rawURL string, headers ...map[string]string) (*Response, error) {

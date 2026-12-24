@@ -131,6 +131,26 @@ func Analyze(info IPInfo, results []Result) Analysis {
 	}
 }
 
+// BackfillIPVersion fills missing Result.IPVersion from AuditIP.ExitFamily and marks evidence as inferred.
+// Used in proxy mode where the underlying TCP socket terminates at the proxy rather than the target host.
+func BackfillIPVersion(results []Result, exitFamily string) {
+	if exitFamily == "" {
+		return
+	}
+	for i := range results {
+		if results[i].IPVersion != "" {
+			continue
+		}
+		results[i].IPVersion = exitFamily
+		tag := "ipVersion=" + exitFamily + "(inferred)"
+		if results[i].Evidence == "" {
+			results[i].Evidence = tag
+		} else if !strings.Contains(results[i].Evidence, "ipVersion=") {
+			results[i].Evidence += "; " + tag
+		}
+	}
+}
+
 // CompareFamilyWarning returns a warning when direct and proxy egress use different IP families.
 func CompareFamilyWarning(direct, proxy IPInfo) string {
 	if direct.ExitFamily != "" && proxy.ExitFamily != "" && direct.ExitFamily != proxy.ExitFamily {

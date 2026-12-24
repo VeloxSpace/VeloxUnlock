@@ -28,13 +28,14 @@ func AuditIP(ctx context.Context, client *core.Client, ipVersion string) (core.I
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		cfResp, cfErr = client.Do(ctx, "https://www.cloudflare.com/cdn-cgi/trace", core.RequestOptions{Timeout: 5 * time.Second})
+		cfResp, cfErr = client.Do(ctx, "https://www.cloudflare.com/cdn-cgi/trace", core.RequestOptions{Timeout: 4 * time.Second, Retries: core.IntPtr(0)})
 	}()
 	go func() {
 		defer wg.Done()
 		geoResp, _ = client.Do(ctx, "https://ipinfo.io/json", core.RequestOptions{
 			Headers: map[string]string{"Accept": "application/json"},
-			Timeout: 5 * time.Second,
+			Timeout: 4 * time.Second,
+			Retries: core.IntPtr(0),
 		})
 	}()
 
@@ -42,7 +43,7 @@ func AuditIP(ctx context.Context, client *core.Client, ipVersion string) (core.I
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if r, err := client.Do(ctx, "https://api4.ipify.org?format=text", core.RequestOptions{Timeout: 4 * time.Second}); err == nil && r.Status == 200 {
+			if r, err := client.Do(ctx, "https://api4.ipify.org?format=text", core.RequestOptions{Timeout: 4 * time.Second, Retries: core.IntPtr(0)}); err == nil && r.Status == 200 {
 				if ip := net.ParseIP(strings.TrimSpace(r.Body)); ip != nil && ip.To4() != nil {
 					ip4 = ip.String()
 				}
@@ -53,7 +54,7 @@ func AuditIP(ctx context.Context, client *core.Client, ipVersion string) (core.I
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if r, err := client.Do(ctx, "https://api6.ipify.org?format=text", core.RequestOptions{Timeout: 4 * time.Second}); err == nil && r.Status == 200 {
+			if r, err := client.Do(ctx, "https://api6.ipify.org?format=text", core.RequestOptions{Timeout: 4 * time.Second, Retries: core.IntPtr(0)}); err == nil && r.Status == 200 {
 				if ip := net.ParseIP(strings.TrimSpace(r.Body)); ip != nil && ip.To4() == nil {
 					ip6 = ip.String()
 				}

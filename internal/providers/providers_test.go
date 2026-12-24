@@ -1,47 +1,93 @@
 package providers
 
 import (
+	"context"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/VeloxSpace/VeloxUnlock/internal/core"
 )
 
-func TestProbeCountsAndRegionalSubPresets(t *testing.T) {
-	if got := len(AllProbes()); got != 58 {
-		t.Fatalf("expected 58 probes, got %d", got)
+func TestProbeCountsAndPresetValidation(t *testing.T) {
+	all, err := SelectProbes("all")
+	if err != nil || len(all) != 58 {
+		t.Fatalf("expected 58 probes, got %d err=%v", len(all), err)
 	}
-	if got := len(SelectProbes("ai")); got != 16 {
-		t.Fatalf("expected 16 ai probes, got %d", got)
+	ai, err := SelectProbes("ai")
+	if err != nil || len(ai) != 16 {
+		t.Fatalf("expected 16 ai probes, got %d err=%v", len(ai), err)
 	}
-	if got := len(SelectProbes("global")); got != 22 {
-		t.Fatalf("expected 22 global probes, got %d", got)
+	gl, err := SelectProbes("global")
+	if err != nil || len(gl) != 22 {
+		t.Fatalf("expected 22 global probes, got %d err=%v", len(gl), err)
 	}
-	if got := len(SelectProbes("asia")); got != 20 {
-		t.Fatalf("expected 20 asia probes, got %d", got)
+	ap, err := SelectProbes("asia")
+	if err != nil || len(ap) != 20 {
+		t.Fatalf("expected 20 asia probes, got %d err=%v", len(ap), err)
 	}
-	if got := len(SelectProbes("jp")); got < 6 {
-		t.Fatalf("expected >=6 jp probes, got %d", got)
+	jp, err := SelectProbes("jp")
+	if err != nil || len(jp) < 6 {
+		t.Fatalf("expected >=6 jp probes, got %d err=%v", len(jp), err)
 	}
-	if got := len(SelectProbes("tw")); got < 4 {
-		t.Fatalf("expected >=4 tw probes, got %d", got)
+	tw, err := SelectProbes("tw")
+	if err != nil || len(tw) < 4 {
+		t.Fatalf("expected >=4 tw probes, got %d err=%v", len(tw), err)
 	}
-	if got := len(SelectProbes("ip")); got != 0 {
-		t.Fatalf("expected 0 probes for ip preset, got %d", got)
+	ip, err := SelectProbes("ip")
+	if err != nil || len(ip) != 0 {
+		t.Fatalf("expected 0 probes for ip preset, got %d err=%v", len(ip), err)
+	}
+
+	// Invalid presets MUST return explicit error listing valid values.
+	for _, bad := range []string{"", "bogus", "ai,bogus", "jp,nope"} {
+		if _, err := SelectProbes(bad); err == nil || !strings.Contains(err.Error(), "valid values") {
+			t.Fatalf("expected validation error for preset %q, got %v", bad, err)
+		}
+	}
+}
+
+func TestMakeCFTraceProbeReturnsReachableLow(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/cdn-cgi/trace" {
+			_, _ = w.Write([]byte("ip=198.51.100.1\nloc=US\nwarp=off\n"))
+			return
+		}
+		w.WriteHeader(200)
+		_, _ = w.Write([]byte("<html>Homepage</html>"))
+	}))
+	defer srv.Close()
+
+	client := core.NewClient(nil, "auto", "", 2*time.Second, 0, false)
+	defer client.Close()
+
+	probe := makeCFTraceProbe("grok", "ai", "", "Grok (xAI)", srv.URL+"/", core.SanctionsRestricted, nil, "", "", true, true)
+	res := probe.Run(context.Background(), client)
+	if res.Status != core.StatusReachable || res.Confidence != core.ConfidenceLow || !strings.Contains(res.Evidence, "method=homepage/cf-trace") {
+		t.Fatalf("expected REACHABLE/low with method=homepage/cf-trace, got %+v", res)
+	}
+	if res.IPVersion != "v4" {
+		t.Fatalf("expected IPVersion=v4 on direct loopback, got %q", res.IPVersion)
 	}
 }
 
 func TestReachableExcludedFromUnlockCountsAndScores(t *testing.T) {
 	results := []core.Result{
 		{ID: "abema", Group: "asia", Name: "AbemaTV (JP)", Status: core.StatusUnlocked, Region: "JP", Confidence: core.ConfidenceHigh},
+		{ID: "grok", Group: "ai", Name: "Grok (xAI)", Status: core.StatusReachable, Confidence: core.ConfidenceLow, Evidence: "method=homepage/cf-trace; http=200"},
 		{ID: "niconico", Group: "asia", Name: "NicoNico (JP)", Status: core.StatusReachable, Confidence: core.ConfidenceLow, Evidence: "method=homepage/cf-trace; http=200"},
 	}
 	a := core.Analyze(core.IPInfo{GeoCountry: "JP", CFLoc: "JP", CFWarp: "off"}, results)
-	if a.Counts.Unlocked != 1 || a.Counts.Reachable != 1 {
-		t.Fatalf("expected 1 unlocked and 1 reachable, got %+v", a.Counts)
+	if a.Counts.Unlocked != 1 || a.Counts.Reachable != 2 {
+		t.Fatalf("expected 1 unlocked and 2 reachable, got %+v", a.Counts)
 	}
 	if a.Scores.Asia == nil || *a.Scores.Asia != 100 {
 		t.Fatalf("expected REACHABLE excluded from asia score (100), got %v", a.Scores.Asia)
+	}
+	if a.Scores.AI != nil {
+		t.Fatalf("expected AI score nil when only REACHABLE probes exist, got %v", *a.Scores.AI)
 	}
 }
 
@@ -110,7 +156,6 @@ func TestStreamingEvaluatorsAndInvalidPublicCredentials(t *testing.T) {
 	if dp.Status != core.StatusUnlocked || dp.Region != "JP" {
 		t.Fatalf("unexpected Disney+: %+v", dp)
 	}
-	// Rotated/invalid public Disney token MUST return ERROR, never REGION_BLOCK.
 	if dpBad := EvalDisneyPlus(&core.Response{Status: 401, Body: `{"errors":[{"code":"invalid_token"}]}`}, nil); dpBad.Status != core.StatusError {
 		t.Fatalf("expected ERROR for invalid Disney public token, got %+v", dpBad)
 	}
@@ -118,7 +163,6 @@ func TestStreamingEvaluatorsAndInvalidPublicCredentials(t *testing.T) {
 	if sp := EvalSpotify(&core.Response{Status: 200, Body: `{"status":311,"country":"US","is_country_launched":true}`}); sp.Status != core.StatusUnlocked || sp.Region != "US" {
 		t.Fatalf("unexpected Spotify: %+v", sp)
 	}
-	// Rotated/invalid public Spotify key MUST return ERROR, never REGION_BLOCK.
 	if spBad := EvalSpotify(&core.Response{Status: 401, Body: `{"error":"invalid_key"}`}); spBad.Status != core.StatusError {
 		t.Fatalf("expected ERROR for invalid Spotify public key, got %+v", spBad)
 	}

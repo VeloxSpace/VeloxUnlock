@@ -8,9 +8,9 @@ import (
 	"github.com/VeloxSpace/VeloxUnlock/internal/core"
 )
 
-func TestJSONGoldenSnapshot(t *testing.T) {
+func sampleReport() core.RunReport {
 	globalScore := 100
-	report := core.RunReport{
+	return core.RunReport{
 		SchemaVersion: core.SchemaVersion,
 		Version:       "2.0.0",
 		Owner:         core.Owner,
@@ -48,8 +48,10 @@ func TestJSONGoldenSnapshot(t *testing.T) {
 			TLSFingerprint: "uTLS/Chrome131", Timestamp: "2026-12-25T00:00:00Z",
 		},
 	}
+}
 
-	got, err := JSON(report)
+func TestJSONGoldenSnapshot(t *testing.T) {
+	got, err := JSON(sampleReport())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,5 +62,33 @@ func TestJSONGoldenSnapshot(t *testing.T) {
 	want := strings.TrimSpace(strings.ReplaceAll(string(wantBytes), "\r\n", "\n"))
 	if strings.TrimSpace(got) != want {
 		t.Fatalf("JSON golden snapshot mismatch:\n--- GOT ---\n%s\n--- WANT ---\n%s", got, want)
+	}
+}
+
+func TestTableAndMarkdownRenderers(t *testing.T) {
+	rep := sampleReport()
+	rep.Proxy = "socks5h://alice:supersecret@127.0.0.1:40000"
+	rep.Analysis.Warnings = []string{"Test warning"}
+
+	tbl := Table(rep, true, true, false, 0)
+	if !strings.Contains(tbl, "~ REACH") || !strings.Contains(tbl, "Untested probes") || strings.Contains(tbl, "supersecret") {
+		t.Fatalf("unexpected table output:\n%s", tbl)
+	}
+
+	proxyRep := sampleReport()
+	proxyRep.Results[0].Region = "US"
+	proxyRep.Results[1].Status = core.StatusRegionBlock
+	ct := CompareTable(rep, proxyRep, []string{"IP family mismatch"}, false, 0)
+	if !strings.Contains(ct, "IP family mismatch") || !strings.Contains(ct, "SHIFT") {
+		t.Fatalf("unexpected compare table:\n%s", ct)
+	}
+
+	md := Markdown(rep)
+	if !strings.Contains(md, "| Group | Platform |") || !strings.Contains(md, "~ REACH") {
+		t.Fatalf("unexpected markdown:\n%s", md)
+	}
+	cmd := CompareMarkdown(rep, proxyRep)
+	if !strings.Contains(cmd, "| Platform | Direct | Proxy | Delta |") {
+		t.Fatalf("unexpected compare markdown:\n%s", cmd)
 	}
 }

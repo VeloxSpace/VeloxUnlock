@@ -64,8 +64,8 @@ func (p palette) colorBy(name, s string) string {
 
 var groupLabels = map[string]string{
 	"ip":     "Egress & WARP Audit",
-	"ai":     "AI Platforms (16)",
-	"global": "Global Streaming & Core (22)",
+	"ai":     "AI Platforms (4 API + 12 basic reachability)",
+	"global": "Global Streaming & Core (13 API + 9 basic reachability)",
 	"asia":   "Asia-Pacific & Regional (6 API + 14 basic reachability)",
 }
 
@@ -107,8 +107,8 @@ func Table(run core.RunReport, useColor, verbose, localDNS bool, activeConns int
 
 	var scoreParts []string
 	for _, s := range []string{
-		scoreText(p, "AI", run.Analysis.Scores.AI),
-		scoreText(p, "Global", run.Analysis.Scores.Global),
+		scoreText(p, "AI(API)", run.Analysis.Scores.AI),
+		scoreText(p, "Global(API)", run.Analysis.Scores.Global),
 		scoreText(p, "APAC(API)", run.Analysis.Scores.Asia),
 		fmt.Sprintf("Consistency %s", p.bold(fmt.Sprintf("%d", run.Analysis.Scores.Consistency))),
 	} {
