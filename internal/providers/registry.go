@@ -10,9 +10,9 @@ import (
 // ValidPresets lists every accepted preset name (order preserved for error messages).
 var ValidPresets = []string{"all", "quick", "ai", "media", "global", "globe", "0", "asia", "apac", "jp", "tw", "hk", "kr", "ip"}
 
-// AllProbes returns all 78 platform probes (excluding the egress IP/WARP audit).
+// AllProbes returns all 79 platform probes (excluding the egress IP/WARP audit).
 func AllProbes() []core.Probe {
-	out := make([]core.Probe, 0, 78)
+	out := make([]core.Probe, 0, 79)
 	out = append(out, aiProbes()...)
 	out = append(out, extraAIProbes()...)
 	out = append(out, globalProbes()...)

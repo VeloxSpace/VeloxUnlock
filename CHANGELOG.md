@@ -2,6 +2,12 @@
 
 All notable changes to VeloxUnlock are documented here.
 
+## [2.0.3] - 2026-12-25
+
+- Add Muse probe (79 probes total).
+- Google Play falls back to egress-IP country when the store region cannot be extracted.
+- Finer table subgroups (AI Chat/Tools, Streaming, Music, Social, Stores/Games/Finance, Japan, Taiwan & Hong Kong, Other Asia).
+
 ## [2.0.2] - 2026-12-25
 
 - Live progress counter on stderr (`[done/total] platform`), grouped tables (AI / Global Streaming / Asia-Pacific / IP & Network) with dividers and per-group subtotals.

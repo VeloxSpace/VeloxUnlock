@@ -67,6 +67,7 @@ func googlePlayProbe() core.Probe {
 // extraAIProbes: homepage-only checks, strictly REACHABLE/low, excluded from scores.
 func extraAIProbes() []core.Probe {
 	return []core.Probe{
+		makeCFTraceProbe("muse", "ai", "", "Muse", "https://muse.ai/", nil, nil, "", "", true, true),
 		makeCFTraceProbe("github-copilot", "ai", "", "GitHub Copilot", "https://github.com/features/copilot", nil, nil, "", "", false, true),
 		makeCFTraceProbe("midjourney", "ai", "", "Midjourney", "https://www.midjourney.com/", nil, nil, "", "", false, true),
 		makeCFTraceProbe("elevenlabs", "ai", "", "ElevenLabs", "https://elevenlabs.io/", nil, nil, "", "", false, true),

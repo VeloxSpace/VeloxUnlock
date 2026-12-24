@@ -190,3 +190,16 @@ func TestDiffRunsErrorDeltaUnknown(t *testing.T) {
 		}
 	}
 }
+
+func TestBackfillPlayRegion(t *testing.T) {
+	results := []Result{{ID: "google-play", Status: StatusReachable}}
+	BackfillPlayRegion(results, "US")
+	if results[0].Status != StatusUnlocked || results[0].Region != "US" {
+		t.Fatalf("play backfill failed: %+v", results[0])
+	}
+	cn := []Result{{ID: "google-play", Status: StatusReachable}}
+	BackfillPlayRegion(cn, "CN")
+	if cn[0].Status != StatusReachable {
+		t.Fatalf("CN must not upgrade: %+v", cn[0])
+	}
+}

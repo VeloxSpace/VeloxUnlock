@@ -13,12 +13,12 @@ import (
 
 func TestProbeCountsAndPresetValidation(t *testing.T) {
 	all, err := SelectProbes("all")
-	if err != nil || len(all) != 78 {
-		t.Fatalf("expected 78 probes, got %d err=%v", len(all), err)
+	if err != nil || len(all) != 79 {
+		t.Fatalf("expected 79 probes, got %d err=%v", len(all), err)
 	}
 	ai, err := SelectProbes("ai")
-	if err != nil || len(ai) != 20 {
-		t.Fatalf("expected 20 ai probes, got %d err=%v", len(ai), err)
+	if err != nil || len(ai) != 21 {
+		t.Fatalf("expected 21 ai probes, got %d err=%v", len(ai), err)
 	}
 	gl, err := SelectProbes("global")
 	if err != nil || len(gl) != 35 {

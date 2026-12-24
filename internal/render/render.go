@@ -3,6 +3,7 @@ package render
 import (
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/VeloxSpace/VeloxUnlock/internal/core"
@@ -67,6 +68,38 @@ var groupLabels = map[string]string{
 	"ai":     "AI",
 	"global": "Global Streaming",
 	"asia":   "Asia-Pacific",
+}
+
+// subgroupOf buckets probes into finer classes so long tables stay scannable.
+func subgroupOf(id string) string {
+	switch id {
+	case "chatgpt", "claude", "muse", "gemini", "copilot", "grok", "poe", "metaai", "deepseek", "kimi", "coze":
+		return "AI Chat"
+	case "sora", "perplexity", "mistral", "aistudio", "notebooklm", "huggingface", "github-copilot", "midjourney", "elevenlabs", "suno":
+		return "AI Tools"
+	case "netflix", "disneyplus", "youtube-premium", "youtube-cdn", "max", "dazn", "primevideo", "crunchyroll", "bbc-iplayer", "paramount", "hulu", "peacock", "discovery", "starz", "tubi", "appletv", "espnplus":
+		return "Streaming"
+	case "spotify", "deezer", "tidal":
+		return "Music"
+	case "tiktok", "twitch", "reddit", "x", "discord", "telegram", "wikipedia":
+		return "Social & Community"
+	case "google-play", "apple", "steam", "epic", "xbox", "playstation", "binance", "coinbase":
+		return "Stores, Games & Finance"
+	case "abema", "tver", "dmm", "niconico", "unext", "lemino", "rakutentv", "fod":
+		return "Japan"
+	case "bahamut", "mytvsuper", "tvbanywhere", "kktv", "litv", "friday":
+		return "Taiwan & Hong Kong"
+	case "bilibili-zone", "hotstar", "viu", "coupang", "mewatch", "iqiyi-intl", "wetv", "youku", "mangotv":
+		return "Other Asia"
+	default:
+		return ""
+	}
+}
+
+var subgroupOrder = map[string]int{
+	"AI Chat": 1, "AI Tools": 2, "Streaming": 3, "Music": 4,
+	"Social & Community": 5, "Stores, Games & Finance": 6,
+	"Japan": 7, "Taiwan & Hong Kong": 8, "Other Asia": 9, "": 99,
 }
 
 var groupOrder = []string{"ip", "ai", "global", "asia"}
@@ -142,9 +175,19 @@ func Table(run core.RunReport, useColor, verbose, localDNS bool, activeConns int
 		if len(items) == 0 {
 			continue
 		}
+		sort.SliceStable(items, func(i, j int) bool {
+			return subgroupOrder[subgroupOf(items[i].ID)] < subgroupOrder[subgroupOf(items[j].ID)]
+		})
 		sb.WriteString("\n" + p.bold("▸ "+groupLabels[grp]) + " " + p.dim(groupSubtotal(items)) + "\n")
 		sb.WriteString(p.dim("  "+strings.Repeat("─", 74)) + "\n")
+		lastSub := "\x00"
 		for _, r := range items {
+			if sub := subgroupOf(r.ID); sub != lastSub {
+				lastSub = sub
+				if sub != "" {
+					sb.WriteString(p.cyan("  ── "+sub+" ──") + "\n")
+				}
+			}
 			tag, _, col := statusMeta(r.Status)
 			reg := "      "
 			if r.Region != "" {
@@ -229,8 +272,18 @@ func CompareTable(direct, proxy core.RunReport, warnings []string, useColor bool
 		}
 		sb.WriteString("\n" + p.bold("▸ "+groupLabels[grp]) + " " +
 			p.dim(fmt.Sprintf("(direct %s · proxy %s)", groupSubtotal(dItems), groupSubtotal(pItems))) + "\n")
+		sort.SliceStable(groupRows, func(i, j int) bool {
+			return subgroupOrder[subgroupOf(groupRows[i].ID)] < subgroupOrder[subgroupOf(groupRows[j].ID)]
+		})
 		sb.WriteString(p.dim("  "+strings.Repeat("─", 74)) + "\n")
+		lastSub := "\x00"
 		for _, row := range groupRows {
+			if sub := subgroupOf(row.ID); sub != lastSub {
+				lastSub = sub
+				if sub != "" {
+					sb.WriteString(p.cyan("  ── "+sub+" ──") + "\n")
+				}
+			}
 			aTxt, bTxt := fmt.Sprintf("%-18s", "-"), fmt.Sprintf("%-18s", "-")
 			if row.Direct != nil {
 				_, sh, col := statusMeta(row.Direct.Status)

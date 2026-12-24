@@ -97,7 +97,7 @@ Not every check performs deep playback verification. Below is the exact method u
 | :--- | :--- | :--- | :--- |
 | Cloudflare WARP | `cloudflare.com/cdn-cgi/trace` + `ipinfo.io/json` + `api4/api6.ipify.org` | `high` | Detects `warp=on\|plus\|off`, `colo`, ASN/IDC, dual-stack IPs |
 
-### AI (20)
+### AI (21)
 
 | Platform | Method | Confidence |
 | :--- | :--- | :--- |
@@ -105,7 +105,7 @@ Not every check performs deep playback verification. Below is the exact method u
 | Claude (`claude`) | Multi-channel: `cdn-cgi/trace` + `/login` (CF/WAF) + Anthropic `/v1/messages` | `high` |
 | Google Gemini (`gemini`) | `generativelanguage.googleapis.com` API location verdict (authoritative) + web region regex | `high` / `medium` |
 | Microsoft Copilot (`copilot`) | Backend API: `/c/api/user?api-version=2` (`regionCode` / `302 /` block) | `high` |
-| OpenAI Sora, Grok, Perplexity, Mistral, Poe, AI Studio, NotebookLM, Meta AI, DeepSeek, Kimi, Coze, HuggingFace, GitHub Copilot, Midjourney, ElevenLabs, Suno (16) | **Basic homepage / `cdn-cgi/trace` (`method=homepage/cf-trace`)** | **`REACHABLE` (`low`, excluded from totals & scores)** |
+| Muse, OpenAI Sora, Grok, Perplexity, Mistral, Poe, AI Studio, NotebookLM, Meta AI, DeepSeek, Kimi, Coze, HuggingFace, GitHub Copilot, Midjourney, ElevenLabs, Suno (17) | **Basic homepage / `cdn-cgi/trace` (`method=homepage/cf-trace`)** | **`REACHABLE` (`low`, excluded from totals & scores)** |
 
 ### Global Streaming (35)
 
@@ -124,7 +124,7 @@ Not every check performs deep playback verification. Below is the exact method u
 | Crunchyroll (`crunchyroll`) | `/auth/v1/token` (`country`) | `high` / `medium` |
 | BBC iPlayer (`bbc-iplayer`) | `open.live.bbc.co.uk/mediaselector/6/...` (`geolocation`) | `high` |
 | Wikipedia Editability (`wikipedia`) | `en.wikipedia.org` sandbox edit check | `high` |
-| Google Play (`google-play`) | Store region extraction (`play.google.com/store`); homepage-only falls back to `REACHABLE` | `medium` / `low` |
+| Google Play (`google-play`) | Store region extraction (`play.google.com/store`); homepage-only falls back to egress-IP country | `medium` / `low` |
 | Paramount+, Hulu, Peacock, Discovery+, Starz, Tubi TV, Twitch, Steam, Reddit, Apple TV+, ESPN+, X, Discord, Telegram, Deezer, Tidal, Epic Games, Xbox, PlayStation, Binance, Coinbase (21) | **Basic homepage / `cdn-cgi/trace` (`method=homepage/cf-trace`)** | **`REACHABLE` (`low`, excluded from totals & scores)** |
 
 ### Asia-Pacific (23)

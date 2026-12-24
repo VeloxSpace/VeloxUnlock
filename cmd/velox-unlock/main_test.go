@@ -54,7 +54,7 @@ func TestVersionHelpList(t *testing.T) {
 		t.Fatalf("unexpected --help: code=%d out=%q", code, out.String())
 	}
 	out.Reset()
-	if code := run([]string{"--list"}, &out, &errBuf); code != 0 || len(strings.Split(strings.TrimSpace(out.String()), "\n")) != 78 {
+	if code := run([]string{"--list"}, &out, &errBuf); code != 0 || len(strings.Split(strings.TrimSpace(out.String()), "\n")) != 79 {
 		t.Fatalf("unexpected --list: code=%d lines=%d", code, len(strings.Split(strings.TrimSpace(out.String()), "\n")))
 	}
 }

@@ -151,6 +151,26 @@ func BackfillIPVersion(results []Result, exitFamily string) {
 	}
 }
 
+// BackfillPlayRegion upgrades a REACHABLE Google Play result using the
+// egress audit country: Play homepage 200 from a served country (not CN)
+// means the store is usable there; region is marked inferred from egress IP.
+func BackfillPlayRegion(results []Result, geoCountry string) {
+	cc := NormalizeRegion(geoCountry)
+	if cc == "" || cc == "CN" {
+		return
+	}
+	for i := range results {
+		if results[i].ID != "google-play" || results[i].Status != StatusReachable {
+			continue
+		}
+		results[i].Status = StatusUnlocked
+		results[i].Region = cc
+		results[i].Confidence = ConfidenceMedium
+		results[i].Detail = "Store reachable; region from egress IP"
+		results[i].Evidence = "reg=" + cc + "(inferred from egress IP)"
+	}
+}
+
 // CompareFamilyWarning returns a warning when direct and proxy egress use different IP families.
 func CompareFamilyWarning(direct, proxy IPInfo) string {
 	if direct.ExitFamily != "" && proxy.ExitFamily != "" && direct.ExitFamily != proxy.ExitFamily {
