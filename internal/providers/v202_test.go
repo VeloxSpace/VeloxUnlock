@@ -13,10 +13,10 @@ func TestGeminiAPIVerdictOutranksWeb(t *testing.T) {
 	if r.Status != core.StatusRegionBlock {
 		t.Fatalf("web200+api-blocked must be REGION_BLOCK, got %+v", r)
 	}
-	// Web failed, API location allowed => UNLOCKED (WARP ERROR fix).
+	// Web failed, API location allowed => PARTIAL (API only, same as web-blocked shape).
 	r = EvalGemini(nil, &core.Response{Status: 400, Body: `{"error":{"status":"API_KEY_INVALID"}}`})
-	if r.Status != core.StatusUnlocked {
-		t.Fatalf("web-fail+api-ok must be UNLOCKED, got %+v", r)
+	if r.Status != core.StatusPartial {
+		t.Fatalf("web-fail+api-ok must be PARTIAL, got %+v", r)
 	}
 	// Both failed => ERROR labelled network error.
 	r = EvalGemini(nil, nil)

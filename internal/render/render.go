@@ -115,13 +115,16 @@ var subgroupOrder = map[string]int{
 var groupOrder = []string{"ip", "ai", "global", "asia"}
 
 func groupSubtotal(items []core.Result) string {
-	unlocked := 0
+	unlocked, verified := 0, 0
 	for _, r := range items {
 		if r.Status == core.StatusUnlocked {
 			unlocked++
 		}
+		if r.Status != core.StatusReachable {
+			verified++
+		}
 	}
-	return fmt.Sprintf("(%d/%d unlocked)", unlocked, len(items))
+	return fmt.Sprintf("(%d/%d unlocked)", unlocked, verified)
 }
 
 func scoreText(p palette, name string, val *int) string {

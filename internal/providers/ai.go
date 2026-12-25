@@ -241,7 +241,7 @@ func EvalGemini(webResp, apiResp *core.Response) core.Result {
 	if webResp == nil {
 		switch apiState {
 		case "ok":
-			res.Status, res.Confidence, res.Detail, res.Evidence = core.StatusUnlocked, core.ConfidenceMedium, "API location allowed (web failed)", "api=location_ok; web=err"
+			res.Status, res.Confidence, res.Detail, res.Evidence = core.StatusPartial, core.ConfidenceHigh, "API only (web failed)", "api=location_ok; web=err"
 		case "region":
 			res.Status, res.Confidence, res.Detail, res.Evidence = core.StatusRegionBlock, core.ConfidenceHigh, "API geo-blocked", "api=location_unsupported; web=err"
 		default:

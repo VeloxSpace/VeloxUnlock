@@ -449,7 +449,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintln(stdout, strings.TrimRight(output, "\n"))
 	if opts.Save != "" {
-		if wErr := os.WriteFile(opts.Save, []byte(output+"\n"), 0o644); wErr != nil {
+		if wErr := os.WriteFile(opts.Save, []byte(output+"\n"), 0o600); wErr != nil {
 			fmt.Fprintf(stderr, "[VeloxUnlock] Failed to save %s: %v\n", opts.Save, wErr)
 			return 1
 		}

@@ -151,12 +151,15 @@ func BackfillIPVersion(results []Result, exitFamily string) {
 	}
 }
 
+// playRestricted lists markets Google Play does not serve.
+var playRestricted = map[string]bool{"CN": true, "RU": true, "IR": true, "KP": true, "CU": true, "SY": true}
+
 // BackfillPlayRegion upgrades a REACHABLE Google Play result using the
 // egress audit country: Play homepage 200 from a served country (not CN)
 // means the store is usable there; region is marked inferred from egress IP.
 func BackfillPlayRegion(results []Result, geoCountry string) {
 	cc := NormalizeRegion(geoCountry)
-	if cc == "" || cc == "CN" {
+	if cc == "" || playRestricted[cc] {
 		return
 	}
 	for i := range results {

@@ -320,7 +320,9 @@ func apacProbes() []core.Probe {
 						if strings.Contains(web.Body, "お住まいの地域") || strings.Contains(web.FinalURL, "not-available") || strings.Contains(strings.ToLower(web.Body), "not available in your region") {
 							r.Status, r.Confidence, r.Detail, r.Evidence = core.StatusRegionBlock, core.ConfidenceMedium, "JP only (storefront notice)", fmt.Sprintf("http=%d", web.Status)
 						} else if web.Status == 200 && len(web.Body) > 2000 {
-							r.Status, r.Region, r.Confidence, r.Detail, r.Evidence = core.StatusUnlocked, "JP", core.ConfidenceMedium, "Storefront catalog served", fmt.Sprintf("http=%d", web.Status)
+							// A 200 storefront page alone does not prove JP
+							// playback (foreign exits get it too); stay REACH.
+							r.Status, r.Confidence, r.Detail, r.Evidence = core.StatusReachable, core.ConfidenceLow, "Storefront reachable (JP playback unverified)", fmt.Sprintf("http=%d", web.Status)
 						}
 					}
 				}

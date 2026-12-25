@@ -2,6 +2,12 @@
 
 All notable changes to VeloxUnlock are documented here.
 
+## [2.0.6] - 2026-12-25
+
+- DMM TV storefront fallback no longer reports UNLOCKED from a plain 200 page (false positive on foreign exits); it reports REACHABLE unless a region notice is seen.
+- Spotify storefront fallback validates ISO country codes (/en/ rejected, /uk/ maps to GB) and also reads the country from the page body.
+- Group subtotals exclude REACH-only probes from the denominator; Gemini API-only verdict is PARTIAL in both web-failure shapes; Google Play IP fallback also excludes RU/IR/KP/CU/SY; saved reports are 0600; README/version synced.
+
 ## [2.0.5] - 2026-12-25
 
 - Spotify falls back to the storefront country redirect when signup validation rejects the probe; DMM TV falls back to the storefront region notice/catalog when GraphQL returns no verdict.
