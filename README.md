@@ -6,7 +6,7 @@
 
 **Go-Powered AI & Streaming Unlock Auditor — Chrome uTLS, Zero Residue, Ephemeral One-Line Execution**
 
-[![Version](https://img.shields.io/badge/version-2.0.7-22D3EE?style=flat-square)](https://github.com/VeloxSpace/VeloxUnlock/releases)
+[![Version](https://img.shields.io/badge/version-2.0.8-22D3EE?style=flat-square)](https://github.com/VeloxSpace/VeloxUnlock/releases)
 [![Go](https://img.shields.io/badge/Go-1.24+-00ADD8?style=flat-square&logo=go&logoColor=white)](go.mod)
 [![Schema](https://img.shields.io/badge/JSON%20schema-v1.0-34D399?style=flat-square)](#json-output--exit-codes)
 [![TLS](https://img.shields.io/badge/TLS-Chrome%20131%20uTLS-818CF8?style=flat-square)](#request-headers--security)
@@ -35,7 +35,7 @@ bash <(curl -Ls https://raw.githubusercontent.com/VeloxSpace/VeloxUnlock/main/ru
 `run.sh` downloads **both** the binary and its `.sha256` checksum and **aborts without executing** if verification fails (`sha256sum` or `shasum -a 256`). To pin a specific release instead of `latest`:
 
 ```bash
-VELOXUNLOCK_VERSION=v2.0.7 bash <(curl -Ls https://raw.githubusercontent.com/VeloxSpace/VeloxUnlock/main/run.sh) --warp --compare --verbose
+VELOXUNLOCK_VERSION=v2.0.8 bash <(curl -Ls https://raw.githubusercontent.com/VeloxSpace/VeloxUnlock/main/run.sh) --warp --compare --verbose
 ```
 
 With WARP auto-discovery and Direct vs WARP diff:
@@ -117,7 +117,7 @@ The `Delta` column compares the Direct verdict against the Proxy / WARP verdict 
 
 ## Platform Matrix (Method & Confidence)
 
-Not every check performs deep playback verification. Below is the exact method used by each probe in **Go v2.0.7** (1 egress audit + 24 API/multi-channel checks + 55 basic `REACHABLE` reachability checks):
+Not every check performs deep playback verification. Below is the exact method used by each probe in **Go v2.0.8** (1 egress audit + 24 API/multi-channel checks + 55 basic `REACHABLE` reachability checks):
 
 ### Egress & WARP (1)
 

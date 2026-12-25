@@ -2,6 +2,10 @@
 
 All notable changes to VeloxUnlock are documented here.
 
+## [2.0.8] - 2026-12-25
+
+- Spotify backfill now only upgrades the signup-validation rejection (status=320 in evidence); network errors and other failures stay ERROR, and the original evidence is preserved instead of overwritten.
+
 ## [2.0.7] - 2026-12-25
 
 - Spotify: signup API now returns no country (status=320, launched absent) and www redirects to open.spotify.com with no country path, so the storefront fallback could never fire. A validation-rejected probe from a launched-market egress now reports UNLOCKED with region inferred from egress IP (same basis as Google Play); unlaunched markets (AF/CN/CU/IR/KP/MM/RU/SY) are unchanged.

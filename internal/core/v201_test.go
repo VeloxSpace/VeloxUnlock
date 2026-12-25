@@ -205,14 +205,22 @@ func TestBackfillPlayRegion(t *testing.T) {
 }
 
 func TestBackfillSpotifyRegion(t *testing.T) {
-	results := []Result{{ID: "spotify", Status: StatusError}}
+	results := []Result{{ID: "spotify", Status: StatusError, Evidence: "status=320; launched=absent; cc=?"}}
 	BackfillSpotifyRegion(results, "US")
 	if results[0].Status != StatusUnlocked || results[0].Region != "US" {
 		t.Fatalf("spotify US backfill: %+v", results[0])
 	}
-	cn := []Result{{ID: "spotify", Status: StatusError}}
+	cn := []Result{{ID: "spotify", Status: StatusError, Evidence: "status=320"}}
 	BackfillSpotifyRegion(cn, "CN")
 	if cn[0].Status != StatusError {
 		t.Fatalf("spotify CN must stay ERROR: %+v", cn[0])
+	}
+}
+
+func TestBackfillSpotifyRegionNetworkErrorStays(t *testing.T) {
+	results := []Result{{ID: "spotify", Status: StatusError, Evidence: "http=0"}}
+	BackfillSpotifyRegion(results, "US")
+	if results[0].Status != StatusError {
+		t.Fatalf("network error must stay ERROR: %+v", results[0])
 	}
 }

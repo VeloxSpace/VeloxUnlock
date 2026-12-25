@@ -191,14 +191,17 @@ func BackfillSpotifyRegion(results []Result, geoCountry string) {
 		return
 	}
 	for i := range results {
-		if results[i].ID != "spotify" || results[i].Status != StatusError {
+		// Only the signup-validation rejection (status=320 in evidence)
+		// qualifies; a network error or other failure stays ERROR.
+		if results[i].ID != "spotify" || results[i].Status != StatusError ||
+			!strings.Contains(results[i].Evidence, "status=320") {
 			continue
 		}
 		results[i].Status = StatusUnlocked
 		results[i].Region = cc
 		results[i].Confidence = ConfidenceMedium
 		results[i].Detail = "Signup API gated; region from egress IP"
-		results[i].Evidence = "status=320; reg=" + cc + "(inferred from egress IP)"
+		results[i].Evidence += "; reg=" + cc + "(inferred from egress IP)"
 	}
 }
 

@@ -7,7 +7,7 @@
 # verifies SHA-256 BEFORE executing, and deletes everything on exit (0% residue).
 #
 # Optional env vars:
-#   VELOXUNLOCK_VERSION=v2.0.7   Pin a specific release tag (default: latest)
+#   VELOXUNLOCK_VERSION=v2.0.8   Pin a specific release tag (default: latest)
 #   VELOXUNLOCK_BASE_URL=...     Override download base URL (testing / mirrors)
 # =============================================================================
 
