@@ -63,6 +63,16 @@ func (p palette) colorBy(name, s string) string {
 	}
 }
 
+// subgroupHeader renders a heavy full-width divider so subgroups stand out
+// in long tables instead of blending into the rows.
+func (p palette) subgroupHeader(sub string) string {
+	head := "━━ " + sub + " "
+	if n := 76 - len([]rune(head)); n > 0 {
+		head += strings.Repeat("━", n)
+	}
+	return "\n" + p.bold(p.cyan(head)) + "\n"
+}
+
 var groupLabels = map[string]string{
 	"ip":     "IP & Network",
 	"ai":     "AI",
@@ -185,7 +195,7 @@ func Table(run core.RunReport, useColor, verbose, localDNS bool, activeConns int
 			if sub := subgroupOf(r.ID); sub != lastSub {
 				lastSub = sub
 				if sub != "" {
-					sb.WriteString(p.cyan("  ── "+sub+" ──") + "\n")
+					sb.WriteString(p.subgroupHeader(sub))
 				}
 			}
 			tag, _, col := statusMeta(r.Status)
@@ -281,7 +291,7 @@ func CompareTable(direct, proxy core.RunReport, warnings []string, useColor bool
 			if sub := subgroupOf(row.ID); sub != lastSub {
 				lastSub = sub
 				if sub != "" {
-					sb.WriteString(p.cyan("  ── "+sub+" ──") + "\n")
+					sb.WriteString(p.subgroupHeader(sub))
 				}
 			}
 			aTxt, bTxt := fmt.Sprintf("%-18s", "-"), fmt.Sprintf("%-18s", "-")

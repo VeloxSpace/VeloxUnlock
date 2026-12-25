@@ -312,6 +312,18 @@ func apacProbes() []core.Probe {
 					resp, _ = client.Post(ctx, "https://api.tv.dmm.com/graphql", "application/json", body, hdr)
 				}
 				r := EvalDMM(resp)
+				if r.Status == core.StatusError && ctx.Err() == nil {
+					// GraphQL gateway often answers without a verdict
+					// field. Fall back to the storefront: foreign exits
+					// get the region notice, JP exits get the catalog.
+					if web, err := client.Get(ctx, "https://tv.dmm.com/", hdr); err == nil && web != nil {
+						if strings.Contains(web.Body, "お住まいの地域") || strings.Contains(web.FinalURL, "not-available") || strings.Contains(strings.ToLower(web.Body), "not available in your region") {
+							r.Status, r.Confidence, r.Detail, r.Evidence = core.StatusRegionBlock, core.ConfidenceMedium, "JP only (storefront notice)", fmt.Sprintf("http=%d", web.Status)
+						} else if web.Status == 200 && len(web.Body) > 2000 {
+							r.Status, r.Region, r.Confidence, r.Detail, r.Evidence = core.StatusUnlocked, "JP", core.ConfidenceMedium, "Storefront catalog served", fmt.Sprintf("http=%d", web.Status)
+						}
+					}
+				}
 				if resp != nil {
 					r.IPVersion = resp.IPVersion
 				}

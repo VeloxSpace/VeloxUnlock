@@ -3,7 +3,7 @@ package core
 import "time"
 
 // Version is overridden at release build time via -ldflags "-X github.com/VeloxSpace/VeloxUnlock/internal/core.Version=x.y.z".
-var Version = "2.0.4"
+var Version = "2.0.5"
 
 const (
 	SchemaVersion = "1.0"

@@ -171,6 +171,8 @@ func EvalDisneyPlus(apiResp, webResp *core.Response) core.Result {
 // published availability list). It is only used to tell a genuine
 // unsupported-region answer apart from a signup-validation failure: a
 // status=320 for a launched market (e.g. US/JP) is the latter, not REGION.
+var reSpotifyCC = regexp.MustCompile(`spotify\.com/([a-z]{2})(?:-[a-z]{2})?/`)
+
 var spotifyUnlaunched = map[string]bool{
 	"AF": true, "CN": true, "CU": true, "IR": true,
 	"KP": true, "MM": true, "RU": true, "SY": true,
@@ -489,6 +491,22 @@ func globalProbes() []core.Probe {
 					resp, _ = client.Post(ctx, "https://spclient.wg.spotify.com/signup/public/v1/account", "application/x-www-form-urlencoded", body, hdr)
 				}
 				r := EvalSpotify(resp)
+				if r.Status == core.StatusError && ctx.Err() == nil {
+					// Signup validation rejects the probe form outright on
+					// many exits (status=320) even where Spotify works.
+					// Fall back to the storefront country redirect:
+					// www.spotify.com sends launched markets to /<cc>/.
+					if web, err := client.Get(ctx, "https://www.spotify.com/"); err == nil && web != nil && web.Status == 200 {
+						if m := reSpotifyCC.FindStringSubmatch(web.FinalURL); len(m) > 1 {
+							cc := core.NormalizeRegion(m[1])
+							if spotifyUnlaunched[cc] {
+								r.Status, r.Region, r.Confidence, r.Detail, r.Evidence = core.StatusRegionBlock, cc, core.ConfidenceMedium, "Country not launched (storefront)", "cc="+cc
+							} else if cc != "" {
+								r.Status, r.Region, r.Confidence, r.Detail, r.Evidence = core.StatusUnlocked, cc, core.ConfidenceMedium, "Storefront country redirect", "cc="+cc
+							}
+						}
+					}
+				}
 				r.LatencyMs = time.Since(start).Milliseconds()
 				return r
 			},

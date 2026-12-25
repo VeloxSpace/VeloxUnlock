@@ -2,6 +2,11 @@
 
 All notable changes to VeloxUnlock are documented here.
 
+## [2.0.5] - 2026-12-25
+
+- Spotify falls back to the storefront country redirect when signup validation rejects the probe; DMM TV falls back to the storefront region notice/catalog when GraphQL returns no verdict.
+- Heavier full-width subgroup dividers with a blank line so long tables stay scannable.
+
 ## [2.0.4] - 2026-12-25
 
 - Accuracy batch: Spotify `status=320` for a launched market is now `ERROR` (validation rejected), not `REGION_BLOCK`; Max no longer treats the `hbomax.com` redirect as geo-restricted (explicit geo markers only); AbemaTV/DMM TV/myTV SUPER send browser `Origin`/`Referer`/language headers, retry once on network failure, and distinguish 403/429 blocks from region verdicts; limiter queue wait no longer consumes the per-request timeout. README documents table colors and compare Delta.
