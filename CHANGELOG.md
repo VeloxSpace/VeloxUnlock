@@ -2,6 +2,10 @@
 
 All notable changes to VeloxUnlock are documented here.
 
+## [2.0.7] - 2026-12-25
+
+- Spotify: signup API now returns no country (status=320, launched absent) and www redirects to open.spotify.com with no country path, so the storefront fallback could never fire. A validation-rejected probe from a launched-market egress now reports UNLOCKED with region inferred from egress IP (same basis as Google Play); unlaunched markets (AF/CN/CU/IR/KP/MM/RU/SY) are unchanged.
+
 ## [2.0.6] - 2026-12-25
 
 - DMM TV storefront fallback no longer reports UNLOCKED from a plain 200 page (false positive on foreign exits); it reports REACHABLE unless a region notice is seen.

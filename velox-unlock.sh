@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2329
 # =============================================================================
-# VeloxUnlock v2.0.6 — Emergency Bash + curl Fallback by VeloxSpace
+# VeloxUnlock v2.0.7 — Emergency Bash + curl Fallback by VeloxSpace
 # Repository: https://github.com/VeloxSpace/VeloxUnlock
 # License: GNU AGPL-3.0 (c) 2026 VeloxSpace
 # NOTE: This script is a lightweight fallback ONLY. The Go binary (run.sh)
@@ -9,7 +9,7 @@
 # =============================================================================
 
 set -u
-VERSION="2.0.6"
+VERSION="2.0.7"
 OWNER="VeloxSpace"
 UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36"
 IOS_UA="ChatGPT/1.2025.120 (iOS 18.4; iPhone16,2; build 100420)"

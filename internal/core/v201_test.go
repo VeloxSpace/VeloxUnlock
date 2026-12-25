@@ -203,3 +203,16 @@ func TestBackfillPlayRegion(t *testing.T) {
 		t.Fatalf("CN must not upgrade: %+v", cn[0])
 	}
 }
+
+func TestBackfillSpotifyRegion(t *testing.T) {
+	results := []Result{{ID: "spotify", Status: StatusError}}
+	BackfillSpotifyRegion(results, "US")
+	if results[0].Status != StatusUnlocked || results[0].Region != "US" {
+		t.Fatalf("spotify US backfill: %+v", results[0])
+	}
+	cn := []Result{{ID: "spotify", Status: StatusError}}
+	BackfillSpotifyRegion(cn, "CN")
+	if cn[0].Status != StatusError {
+		t.Fatalf("spotify CN must stay ERROR: %+v", cn[0])
+	}
+}

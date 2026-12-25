@@ -174,6 +174,34 @@ func BackfillPlayRegion(results []Result, geoCountry string) {
 	}
 }
 
+// spotifyUnlaunched lists markets where Spotify has not launched.
+var spotifyUnlaunched = map[string]bool{
+	"AF": true, "CN": true, "CU": true, "IR": true,
+	"KP": true, "MM": true, "RU": true, "SY": true,
+}
+
+// BackfillSpotifyRegion upgrades a Spotify probe rejected by signup
+// validation (status=320, no country in the response) using the egress
+// audit country, same basis as Google Play: Spotify serves nearly every
+// market, so a launched-market egress means usable; region is marked
+// inferred from egress IP. Unlaunched markets stay ERROR/REGION as-is.
+func BackfillSpotifyRegion(results []Result, geoCountry string) {
+	cc := NormalizeRegion(geoCountry)
+	if cc == "" || spotifyUnlaunched[cc] {
+		return
+	}
+	for i := range results {
+		if results[i].ID != "spotify" || results[i].Status != StatusError {
+			continue
+		}
+		results[i].Status = StatusUnlocked
+		results[i].Region = cc
+		results[i].Confidence = ConfidenceMedium
+		results[i].Detail = "Signup API gated; region from egress IP"
+		results[i].Evidence = "status=320; reg=" + cc + "(inferred from egress IP)"
+	}
+}
+
 // CompareFamilyWarning returns a warning when direct and proxy egress use different IP families.
 func CompareFamilyWarning(direct, proxy IPInfo) string {
 	if direct.ExitFamily != "" && proxy.ExitFamily != "" && direct.ExitFamily != proxy.ExitFamily {

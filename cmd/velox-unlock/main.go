@@ -212,6 +212,7 @@ func executeRun(ctx context.Context, label string, proxyCfg *core.ProxyConfig, s
 		playCountry = info.CFLoc
 	}
 	core.BackfillPlayRegion(allResults, playCountry)
+	core.BackfillSpotifyRegion(allResults, playCountry)
 
 	// Redact evidence defensively.
 	for i := range allResults {

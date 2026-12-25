@@ -42,7 +42,7 @@
 
   <!-- Banner box -->
   <text x="28" y="122" class="mono cyan">╔══════════════════════════════════════════════════════════════════════════════╗</text>
-  <text x="28" y="140" class="mono cyan">║  VeloxUnlock v2.0.6 · by VeloxSpace · Direct vs Proxy / WARP Diff            ║</text>
+  <text x="28" y="140" class="mono cyan">║  VeloxUnlock v2.0.7 · by VeloxSpace · Direct vs Proxy / WARP Diff            ║</text>
   <text x="28" y="158" class="mono cyan">╚══════════════════════════════════════════════════════════════════════════════╝</text>
 
   <!-- Egress info -->
