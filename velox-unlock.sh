@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2329
 # =============================================================================
-# VeloxUnlock v2.0.3 — Emergency Bash + curl Fallback by VeloxSpace
+# VeloxUnlock v2.0.4 — Emergency Bash + curl Fallback by VeloxSpace
 # Repository: https://github.com/VeloxSpace/VeloxUnlock
 # License: GNU AGPL-3.0 (c) 2026 VeloxSpace
 # NOTE: This script is a lightweight fallback ONLY. The Go binary (run.sh)
@@ -9,7 +9,7 @@
 # =============================================================================
 
 set -u
-VERSION="2.0.3"
+VERSION="2.0.4"
 OWNER="VeloxSpace"
 UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36"
 IOS_UA="ChatGPT/1.2025.120 (iOS 18.4; iPhone16,2; build 100420)"
@@ -386,15 +386,26 @@ probe_spotify() {
   local rand_id meta code lat cc
   rand_id="vx_$(date +%s%N 2>/dev/null || echo $$)"
   meta=$(fetch "https://spclient.wg.spotify.com/signup/public/v1/account" "$d/b" "$d/h" -X POST \
-    -H "Content-Type: application/x-www-form-urlencoded" \
-    -d "birth_day=15&birth_month=06&birth_year=1998&collect_personal_info=undefined&creation_flow=&creation_point=https%3A%2F%2Fwww.spotify.com%2F&displayname=${rand_id}&gender=neutral&iagree=1&key=a1e486e2729f46d6bb368d6b2bcda326&platform=www&referrer=&send-email=0&thirdpartyemail=0&identifier_token=${rand_id}")
+    -H "Content-Type: application/x-www-form-urlencoded" -H "Accept: application/json" \
+    -H "Origin: https://www.spotify.com" -H "Referer: https://www.spotify.com/" \
+    -d "birth_day=15&birth_month=06&birth_year=1998&collect_personal_info=undefined&creation_flow=&creation_point=https%3A%2F%2Fwww.spotify.com%2F&displayname=${rand_id}&gender=neutral&iagree=1&key=a1e486e2729f46d6bb368d6b2bcda326&platform=www&referrer=&send-email=0&thirdpartyemail=0&identifier_token=${rand_id}${rand_id}")
   code="${meta%%|*}"; lat=$(time_to_ms "${meta##*|}")
-  cc=$(grep -oiE '"country":"[A-Z]{2}"' "$d/b" 2>/dev/null | head -n1 | grep -oiE '[A-Z]{2}$' || true)
+  cc=$(grep -oiE '"country" *: *"[A-Z]{2}"' "$d/b" 2>/dev/null | head -n1 | grep -oiE '[A-Z]{2}$' || true)
+  # launched flag is authoritative; absent is not false. A bare 320 for a
+  # launched market is validation rejection (ERROR), never REGION.
   if [[ "$code" == "403" ]]; then write_res "$out" global spotify "Spotify" IP_BLOCKED "" high "$lat" "IP blocked (403)" "http=403"
-  elif grep -q '"status":311' "$d/b" 2>/dev/null && grep -q '"is_country_launched":true' "$d/b" 2>/dev/null; then
-    write_res "$out" global spotify "Spotify" UNLOCKED "${cc:-}" high "$lat" "Signup API unlocked" "status=311; cc=${cc}"
-  elif grep -q '"status":320' "$d/b" 2>/dev/null; then
-    write_res "$out" global spotify "Spotify" REGION_BLOCK "${cc:-}" high "$lat" "Unsupported region (320)" "status=320"
+  elif [[ "$code" == "429" ]]; then write_res "$out" global spotify "Spotify" CHALLENGE "" medium "$lat" "Rate limited (429)" "http=429"
+  elif grep -qE '"is_country_launched" *: *true' "$d/b" 2>/dev/null && [[ -n "$cc" ]]; then
+    write_res "$out" global spotify "Spotify" UNLOCKED "$cc" high "$lat" "Signup API unlocked" "launched=true; cc=${cc}"
+  elif grep -qE '"is_country_launched" *: *false' "$d/b" 2>/dev/null; then
+    write_res "$out" global spotify "Spotify" REGION_BLOCK "${cc:-}" high "$lat" "Country not launched" "launched=false; cc=${cc}"
+  elif grep -qE '"status" *: *311' "$d/b" 2>/dev/null && [[ -n "$cc" ]]; then
+    write_res "$out" global spotify "Spotify" UNLOCKED "$cc" medium "$lat" "Signup API unlocked (311)" "status=311; cc=${cc}"
+  elif grep -qE '"status" *: *320' "$d/b" 2>/dev/null; then
+    case "$cc" in
+      AF|CN|CU|IR|KP|MM|RU|SY) write_res "$out" global spotify "Spotify" REGION_BLOCK "$cc" high "$lat" "Unsupported region (320)" "status=320; cc=${cc}" ;;
+      *) write_res "$out" global spotify "Spotify" ERROR "${cc:-}" low "$lat" "Signup validation rejected probe (320)" "status=320; cc=${cc}" ;;
+    esac
   else write_res "$out" global spotify "Spotify" ERROR "${cc:-}" low "$lat" "HTTP ${code}" "http=${code}"; fi
   rm -rf "$d"
 }
@@ -464,11 +475,17 @@ probe_wiki() {
 probe_abema() {
   local out="$1" d="$TMP_DIR/ab_$$"; mkdir -p "$d"
   local meta code lat iso
-  meta=$(fetch "https://api.abema.io/v1/ip/check?device=android" "$d/b" "$d/h" -H "Accept: application/json")
+  meta=$(fetch "https://api.abema.io/v1/ip/check?device=android" "$d/b" "$d/h" -H "Accept: application/json" -H "Accept-Language: ja-JP,ja;q=0.9" -H "Origin: https://abema.tv" -H "Referer: https://abema.tv/")
   code="${meta%%|*}"; lat=$(time_to_ms "${meta##*|}")
-  iso=$(grep -oiE '"isoCountryCode":"[A-Z]{2}"' "$d/b" 2>/dev/null | head -n1 | grep -oiE '[A-Z]{2}$' || true)
-  if [[ "$code" == "200" && "$iso" == "JP" ]]; then write_res "$out" asia abema "AbemaTV (JP)" UNLOCKED "JP" high "$lat" "JP unlocked" "iso=JP"
-  else write_res "$out" asia abema "AbemaTV (JP)" REGION_BLOCK "${iso:-}" high "$lat" "JP only" "iso=${iso}"; fi
+  iso=$(grep -oiE '"(isoCountryCode|countryCode|country|region)" *: *"[A-Z]{2}"' "$d/b" 2>/dev/null | head -n1 | grep -oiE '[A-Z]{2}$' || true)
+  if [[ "$code" == "200" ]] && grep -qE '"(isAllowed|allowed)" *: *true' "$d/b" 2>/dev/null; then write_res "$out" asia abema "AbemaTV (JP)" UNLOCKED "${iso:-JP}" high "$lat" "JP unlocked" "allowed=true; iso=${iso}"
+  elif grep -qE '"(isAllowed|allowed)" *: *false' "$d/b" 2>/dev/null; then write_res "$out" asia abema "AbemaTV (JP)" REGION_BLOCK "${iso:-}" high "$lat" "JP only (not allowed)" "allowed=false; iso=${iso}"
+  elif [[ "$code" == "403" || "$code" == "451" ]]; then write_res "$out" asia abema "AbemaTV (JP)" IP_BLOCKED "${iso:-}" medium "$lat" "IP check blocked (${code})" "http=${code}; iso=${iso}"
+  elif [[ "$code" == "429" ]]; then write_res "$out" asia abema "AbemaTV (JP)" CHALLENGE "${iso:-}" medium "$lat" "Rate limited (429)" "http=429"
+  elif [[ "$code" == "200" && "$iso" == "JP" ]]; then write_res "$out" asia abema "AbemaTV (JP)" UNLOCKED "JP" high "$lat" "JP unlocked" "iso=JP"
+  elif [[ "$code" == "200" && -n "$iso" ]]; then write_res "$out" asia abema "AbemaTV (JP)" REGION_BLOCK "$iso" high "$lat" "JP only (${iso})" "iso=${iso}"
+  elif [[ "$code" == "200" ]]; then write_res "$out" asia abema "AbemaTV (JP)" PARTIAL "" low "$lat" "IP check OK (region unverified)" "http=200"
+  else write_res "$out" asia abema "AbemaTV (JP)" ERROR "${iso:-}" low "$lat" "HTTP ${code}" "http=${code}; iso=${iso}"; fi
   rm -rf "$d"
 }
 
@@ -485,12 +502,15 @@ probe_tver() {
 
 probe_dmm() {
   local out="$1" d="$TMP_DIR/dm_$$"; mkdir -p "$d"
-  local meta code lat
-  meta=$(fetch "https://api.tv.dmm.com/graphql" "$d/b" "$d/h" -X POST -H "Content-Type: application/json" -d '{"query":"query FetchClient { client { isForeignAccess } }"}')
+  local meta code lat cc
+  meta=$(fetch "https://api.tv.dmm.com/graphql" "$d/b" "$d/h" -X POST -H "Content-Type: application/json" -H "Accept: application/json" -H "Accept-Language: ja-JP,ja;q=0.9" -H "Origin: https://tv.dmm.com" -H "Referer: https://tv.dmm.com/" -d '{"query":"query FetchClient { client { isForeignAccess country } }"}')
   code="${meta%%|*}"; lat=$(time_to_ms "${meta##*|}")
-  if grep -q '"isForeignAccess":false' "$d/b" 2>/dev/null; then write_res "$out" asia dmm "DMM TV (JP)" UNLOCKED "JP" high "$lat" "GraphQL JP unlocked" "foreign=false"
-  elif grep -q '"isForeignAccess":true' "$d/b" 2>/dev/null; then write_res "$out" asia dmm "DMM TV (JP)" REGION_BLOCK "" high "$lat" "Foreign access blocked" "foreign=true"
-  else write_res "$out" asia dmm "DMM TV (JP)" ERROR "" low "$lat" "HTTP ${code}" ""; fi
+  cc=$(grep -oiE '"country" *: *"[A-Z]{2}"' "$d/b" 2>/dev/null | head -n1 | grep -oiE '[A-Z]{2}$' || true)
+  if [[ "$cc" == "JP" ]] || grep -qE '"isForeignAccess" *: *false' "$d/b" 2>/dev/null; then write_res "$out" asia dmm "DMM TV (JP)" UNLOCKED "JP" high "$lat" "GraphQL JP unlocked" "foreign=false; cc=${cc}"
+  elif grep -qE '"isForeignAccess" *: *true' "$d/b" 2>/dev/null || [[ -n "$cc" ]]; then write_res "$out" asia dmm "DMM TV (JP)" REGION_BLOCK "${cc:-}" high "$lat" "Foreign access blocked" "foreign=true; cc=${cc}"
+  elif [[ "$code" == "403" || "$code" == "451" ]]; then write_res "$out" asia dmm "DMM TV (JP)" IP_BLOCKED "" medium "$lat" "GraphQL blocked (${code}, no verdict)" "http=${code}"
+  elif [[ "$code" == "429" ]]; then write_res "$out" asia dmm "DMM TV (JP)" CHALLENGE "" medium "$lat" "Rate limited (429)" "http=429"
+  else write_res "$out" asia dmm "DMM TV (JP)" ERROR "" low "$lat" "HTTP ${code} (no verdict field)" "http=${code}"; fi
   rm -rf "$d"
 }
 
@@ -588,7 +608,7 @@ run_suite() {
       "fn|probe_spotify|23_spotify" "fn|probe_dazn|24_dazn" "fn|probe_crunchyroll|25_crunchyroll"
       "fn|probe_apple|26_apple" "fn|probe_bbc|27_bbc" "fn|probe_wiki|28_wiki"
       "gen|global|tiktok|TikTok|https://www.tiktok.com/explore|not available in your country|29_tiktok"
-      "gen|global|max|Max (HBO Max)|https://www.max.com/|not available in your region|30_max"
+      "gen|global|max|Max (HBO Max)|https://www.max.com/|geo-availability|30_max"
       "gen|global|prime|Amazon Prime Video|https://www.primevideo.com/|not available in your country|31_prime"
       "gen|global|paramount|Paramount+|https://www.paramountplus.com/|not available in your|32_paramount"
       "gen|global|hulu|Hulu|https://www.hulu.com/|not available in your region|33_hulu"
@@ -616,7 +636,7 @@ run_suite() {
     )
     [[ "$want_asia" -eq 1 || "$want_hk" -eq 1 ]] && tasks+=(
       "gen|asia|viu|Viu|https://www.viu.com/|no-service|70_viu"
-      "gen|asia|mytvsuper|myTV SUPER (HK)|https://www.mytvsuper.com/||71_mytvsuper"
+      "gen|asia|mytvsuper|myTV SUPER (HK)|https://www.mytvsuper.com/|not available in your region|71_mytvsuper"
       "gen|asia|tvbanywhere|TVBAnywhere+|https://www.tvbanywhere.com/||72_tvb"
     )
     [[ "$want_asia" -eq 1 || "$want_kr" -eq 1 ]] && tasks+=(

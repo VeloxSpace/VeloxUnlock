@@ -2,6 +2,10 @@
 
 All notable changes to VeloxUnlock are documented here.
 
+## [2.0.4] - 2026-12-25
+
+- Accuracy batch: Spotify `status=320` for a launched market is now `ERROR` (validation rejected), not `REGION_BLOCK`; Max no longer treats the `hbomax.com` redirect as geo-restricted (explicit geo markers only); AbemaTV/DMM TV/myTV SUPER send browser `Origin`/`Referer`/language headers, retry once on network failure, and distinguish 403/429 blocks from region verdicts; limiter queue wait no longer consumes the per-request timeout. README documents table colors and compare Delta.
+
 ## [2.0.3] - 2026-12-25
 
 - Add Muse probe (79 probes total).

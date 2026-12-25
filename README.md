@@ -73,6 +73,9 @@ bash <(curl -Ls https://raw.githubusercontent.com/VeloxSpace/VeloxUnlock/main/ve
 
 ---
 
+
+> Note: probes run unauthenticated and measure the egress IP only. Services such as Gemini and Google Play also check your Google account region, so real usability depends on both matching.
+
 ## Status Enum (7 States)
 
 | Status | Table Tag | Counted in Unlock Totals & Scores? | Meaning |
@@ -84,6 +87,31 @@ bash <(curl -Ls https://raw.githubusercontent.com/VeloxSpace/VeloxUnlock/main/ve
 | `REGION_BLOCK` | `✗ REGION` | Denominator (0) | Confirmed unsupported region / geo-restriction |
 | `IP_BLOCKED` | `⊘ BLOCKED` | Denominator (0) | WAF 403, VPN/proxy flag, or datacenter IP block |
 | `ERROR` | `? ERROR` | Denominator (0) | Network error, timeout, unexpected schema, or rotated/invalid public client token (never misreported as `REGION_BLOCK`) |
+
+### Table Colors
+
+Colors are a scanning aid only; the tag text is the verdict (`--no-color` disables ANSI colors).
+
+| Color | Tag | Meaning |
+| :--- | :--- | :--- |
+| Green | `✓ UNLOCK` | Verified unlocked |
+| Yellow | `◐ PARTIAL` | Partial access |
+| Cyan-blue | `~ REACH` | Homepage reachable only; playback/geo entitlement unverified |
+| Magenta-purple | `◈ SHIELD` | Challenge / captcha / rate limit in the way |
+| Red | `✗ REGION` / `⊘ BLOCKED` | Region-blocked or IP-blocked |
+| Gray | `? ERROR` | Probe could not get a verdict (network/HTTP/schema) |
+
+### Compare Delta (`--compare`)
+
+The `Delta` column compares the Direct verdict against the Proxy / WARP verdict for the same platform:
+
+| Delta | Meaning |
+| :--- | :--- |
+| `↑ GAINED` | Proxy/WARP verdict ranks higher than Direct (routing via proxy helps) |
+| `↓ LOWER` | Proxy/WARP verdict ranks lower than Direct |
+| `⇄ SHIFT` | Same rank, different region |
+| `=` | No change |
+| `? ERROR` | Either side is `ERROR`, so the comparison is unknown — never counted as gained or degraded |
 
 ---
 

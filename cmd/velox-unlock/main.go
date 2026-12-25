@@ -207,7 +207,11 @@ func executeRun(ctx context.Context, label string, proxyCfg *core.ProxyConfig, s
 
 	// Backfill inferred IP family on proxy-mode probes where TCP terminates at the proxy.
 	core.BackfillIPVersion(allResults, info.ExitFamily)
-	core.BackfillPlayRegion(allResults, info.GeoCountry)
+	playCountry := info.GeoCountry
+	if playCountry == "" {
+		playCountry = info.CFLoc
+	}
+	core.BackfillPlayRegion(allResults, playCountry)
 
 	// Redact evidence defensively.
 	for i := range allResults {

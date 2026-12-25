@@ -6,13 +6,20 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/VeloxSpace/VeloxUnlock/internal/core"
 )
 
-// EvalAbema accepts every field spelling the ip/check API has used; a 200 with
-// no explicit foreign verdict is PARTIAL, never a false REGION_BLOCK.
+var (
+	reAbemaISO     = regexp.MustCompile(`"(?:isoCountryCode|countryCode|country|region)"\s*:\s*"([A-Za-z]{2,3})"`)
+	reAbemaAllowed = regexp.MustCompile(`"(?:isAllowed|allowed)"\s*:\s*(true|false)`)
+)
+
+// EvalAbema accepts every field spelling the ip/check API has used, at any
+// nesting depth; a 200 with no explicit foreign verdict is PARTIAL, never a
+// false REGION_BLOCK, and a bare 403/429 is a block/challenge, not REGION.
 func EvalAbema(resp *core.Response) core.Result {
 	res := core.Result{ID: "abema", Group: "asia", SubGroup: "jp", Name: "AbemaTV (JP)"}
 	if resp == nil {
@@ -34,22 +41,34 @@ func EvalAbema(resp *core.Response) core.Result {
 			break
 		}
 	}
+	if iso == "" {
+		if m := reAbemaISO.FindStringSubmatch(resp.Body); len(m) > 1 {
+			iso = core.NormalizeRegion(m[1])
+		}
+	}
 	res.Region, res.Evidence = iso, fmt.Sprintf("http=%d; iso=%s", resp.Status, nonEmpty(iso, "?"))
 	allowed := p.IsAllowed
 	if allowed == nil {
 		allowed = p.Allowed
 	}
-	switch {
-	case allowed != nil && *allowed:
-		res.Status, res.Confidence, res.Detail = core.StatusUnlocked, core.ConfidenceHigh, "JP unlocked"
-		if res.Region == "" {
-			res.Region = "JP"
+	if allowed == nil {
+		if m := reAbemaAllowed.FindStringSubmatch(resp.Body); len(m) > 1 {
+			v := m[1] == "true"
+			allowed = &v
 		}
+	}
+	switch {
+	case allowed != nil && *allowed && resp.Status == 200:
+		res.Status, res.Region, res.Confidence, res.Detail = core.StatusUnlocked, "JP", core.ConfidenceHigh, "JP unlocked"
 	case allowed != nil && !*allowed:
 		res.Status, res.Confidence, res.Detail = core.StatusRegionBlock, core.ConfidenceHigh, "JP only (not allowed)"
-	case iso == "JP":
+	case resp.Status == 403 || resp.Status == 451:
+		res.Status, res.Confidence, res.Detail = core.StatusIPBlocked, core.ConfidenceMedium, fmt.Sprintf("IP check blocked (%d)", resp.Status)
+	case resp.Status == 429:
+		res.Status, res.Confidence, res.Detail = core.StatusChallenge, core.ConfidenceMedium, "Rate limited (429)"
+	case resp.Status == 200 && iso == "JP":
 		res.Status, res.Confidence, res.Detail = core.StatusUnlocked, core.ConfidenceHigh, "JP unlocked"
-	case iso != "":
+	case resp.Status == 200 && iso != "":
 		res.Status, res.Confidence, res.Detail = core.StatusRegionBlock, core.ConfidenceHigh, "JP only ("+iso+")"
 	case resp.Status == 200:
 		res.Status, res.Confidence, res.Detail = core.StatusPartial, core.ConfidenceLow, "IP check OK (region unverified)"
@@ -86,8 +105,47 @@ func EvalDMM(resp *core.Response) core.Result {
 		res.Status, res.Region, res.Confidence, res.Detail = core.StatusUnlocked, "JP", core.ConfidenceHigh, "GraphQL JP unlocked"
 	case foreign == "true" || (country != "" && country != "JP"):
 		res.Status, res.Region, res.Confidence, res.Detail = core.StatusRegionBlock, country, core.ConfidenceHigh, "Foreign access blocked"
+	case resp.Status == 403 || resp.Status == 451:
+		// No verdict field: a WAF/geo 403 is a block, not proof of region.
+		res.Status, res.Confidence, res.Detail = core.StatusIPBlocked, core.ConfidenceMedium, fmt.Sprintf("GraphQL blocked (%d, no verdict)", resp.Status)
+	case resp.Status == 429:
+		res.Status, res.Confidence, res.Detail = core.StatusChallenge, core.ConfidenceMedium, "Rate limited (429)"
+	case strings.Contains(resp.Body, `"errors"`):
+		res.Status, res.Confidence, res.Detail = core.StatusError, core.ConfidenceLow, fmt.Sprintf("GraphQL error (HTTP %d, no verdict)", resp.Status)
 	default:
 		res.Status, res.Confidence, res.Detail = core.StatusError, core.ConfidenceLow, fmt.Sprintf("HTTP %d (no verdict field)", resp.Status)
+	}
+	return res
+}
+
+// EvalMyTVSuper keeps homepage semantics strictly REACHABLE/low: a 200
+// homepage never proves HK playback entitlement. Only an explicit geo
+// notice is REGION; 403/429 are block/challenge; anything else that did
+// not produce a homepage is ERROR (network/HTTP), never REGION.
+func EvalMyTVSuper(resp *core.Response, traceLoc string) core.Result {
+	res := core.Result{ID: "mytvsuper", Group: "asia", SubGroup: "hk", Name: "myTV SUPER (HK)", Region: core.NormalizeRegion(traceLoc)}
+	if resp == nil {
+		res.Status, res.Confidence, res.Detail, res.Evidence = core.StatusError, core.ConfidenceLow, "Network error (request failed)", "method=homepage/cf-trace; err"
+		return res
+	}
+	res.Evidence = fmt.Sprintf("method=homepage/cf-trace; trace=%s; http=%d", nonEmpty(res.Region, "?"), resp.Status)
+	bl := strings.ToLower(resp.Body)
+	geoNotice := strings.Contains(bl, "not available in your region") ||
+		strings.Contains(bl, "not available in your country") ||
+		strings.Contains(bl, "only available in hong kong") ||
+		strings.Contains(resp.Body, "只限香港") ||
+		strings.Contains(resp.Body, "不在服務地區")
+	switch {
+	case geoNotice:
+		res.Status, res.Confidence, res.Detail = core.StatusRegionBlock, core.ConfidenceHigh, "HK/MO only (geo notice)"
+	case resp.Status == 403 || resp.Status == 451:
+		res.Status, res.Confidence, res.Detail = core.StatusIPBlocked, core.ConfidenceMedium, fmt.Sprintf("Blocked (%d)", resp.Status)
+	case resp.Status == 429:
+		res.Status, res.Confidence, res.Detail = core.StatusChallenge, core.ConfidenceMedium, "Rate limited (429)"
+	case resp.Status >= 200 && resp.Status < 400:
+		res.Status, res.Confidence, res.Detail = core.StatusReachable, core.ConfidenceLow, "Reachable (playback unverified)"
+	default:
+		res.Status, res.Confidence, res.Detail = core.StatusError, core.ConfidenceLow, fmt.Sprintf("HTTP %d", resp.Status)
 	}
 	return res
 }
@@ -200,8 +258,20 @@ func apacProbes() []core.Probe {
 			ID: "abema", Group: "asia", SubGroup: "jp", Name: "AbemaTV (JP)",
 			Run: func(ctx context.Context, client *core.Client) core.Result {
 				start := time.Now()
-				resp, _ := client.Get(ctx, "https://api.abema.io/v1/ip/check?device=android", map[string]string{"Accept": "application/json"})
+				hdr := map[string]string{
+					"Accept":          "application/json",
+					"Accept-Language": "ja-JP,ja;q=0.9",
+					"Origin":          "https://abema.tv",
+					"Referer":         "https://abema.tv/",
+				}
+				resp, _ := client.Get(ctx, "https://api.abema.io/v1/ip/check?device=android", hdr)
+				if resp == nil && ctx.Err() == nil {
+					resp, _ = client.Get(ctx, "https://api.abema.io/v1/ip/check?device=android", hdr)
+				}
 				r := EvalAbema(resp)
+				if resp != nil {
+					r.IPVersion = resp.IPVersion
+				}
 				r.LatencyMs = time.Since(start).Milliseconds()
 				return r
 			},
@@ -228,8 +298,23 @@ func apacProbes() []core.Probe {
 			ID: "dmm", Group: "asia", SubGroup: "jp", Name: "DMM TV (JP)",
 			Run: func(ctx context.Context, client *core.Client) core.Result {
 				start := time.Now()
-				resp, _ := client.Post(ctx, "https://api.tv.dmm.com/graphql", "application/json", `{"query":"query FetchClient { client { isForeignAccess country } }"}`)
+				// The GraphQL gateway rejects bare cross-origin posts;
+				// send the web player's Origin/Referer like a browser.
+				hdr := map[string]string{
+					"Accept":          "application/json",
+					"Accept-Language": "ja-JP,ja;q=0.9",
+					"Origin":          "https://tv.dmm.com",
+					"Referer":         "https://tv.dmm.com/",
+				}
+				body := `{"query":"query FetchClient { client { isForeignAccess country } }"}`
+				resp, _ := client.Post(ctx, "https://api.tv.dmm.com/graphql", "application/json", body, hdr)
+				if resp == nil && ctx.Err() == nil {
+					resp, _ = client.Post(ctx, "https://api.tv.dmm.com/graphql", "application/json", body, hdr)
+				}
 				r := EvalDMM(resp)
+				if resp != nil {
+					r.IPVersion = resp.IPVersion
+				}
 				r.LatencyMs = time.Since(start).Milliseconds()
 				return r
 			},
@@ -277,7 +362,38 @@ func apacProbes() []core.Probe {
 		makeCFTraceProbe("rakutentv", "asia", "jp", "Rakuten TV (JP)", "https://tv.rakuten.co.jp/", nil, nil, "", "", false, true),
 		makeCFTraceProbe("fod", "asia", "jp", "FOD (JP)", "https://fod.fujitv.co.jp/", nil, nil, "", "", false, true),
 		makeCFTraceProbe("viu", "asia", "hk", "Viu", "https://www.viu.com/", nil, regexp.MustCompile(`(?i)no-service|not available in your`), core.StatusRegionBlock, "No service region", false, true),
-		makeCFTraceProbe("mytvsuper", "asia", "hk", "myTV SUPER (HK)", "https://www.mytvsuper.com/", nil, nil, "", "", false, true),
+		{
+			ID: "mytvsuper", Group: "asia", SubGroup: "hk", Name: "myTV SUPER (HK)",
+			Run: func(ctx context.Context, client *core.Client) core.Result {
+				start := time.Now()
+				hdr := map[string]string{"Accept-Language": "zh-HK,zh;q=0.9,en;q=0.8"}
+				var wg sync.WaitGroup
+				var tResp, wResp *core.Response
+				wg.Add(2)
+				go func() {
+					defer wg.Done()
+					tResp, _ = client.Do(ctx, "https://www.mytvsuper.com/cdn-cgi/trace", core.RequestOptions{Timeout: 4500 * time.Millisecond})
+				}()
+				go func() {
+					defer wg.Done()
+					wResp, _ = client.Get(ctx, "https://www.mytvsuper.com/", hdr)
+				}()
+				wg.Wait()
+				if wResp == nil && ctx.Err() == nil {
+					wResp, _ = client.Get(ctx, "https://www.mytvsuper.com/", hdr)
+				}
+				loc := ""
+				if tResp != nil {
+					loc = core.ParseTrace(tResp.Body)["loc"]
+				}
+				r := EvalMyTVSuper(wResp, loc)
+				if wResp != nil {
+					r.IPVersion = wResp.IPVersion
+				}
+				r.LatencyMs = time.Since(start).Milliseconds()
+				return r
+			},
+		},
 		makeCFTraceProbe("tvbanywhere", "asia", "hk", "TVBAnywhere+", "https://www.tvbanywhere.com/", nil, nil, "", "", false, true),
 		makeCFTraceProbe("kktv", "asia", "tw", "KKTV (TW)", "https://www.kktv.me/", nil, nil, "", "", false, true),
 		makeCFTraceProbe("litv", "asia", "tw", "LiTV (TW)", "https://www.litv.tv/", nil, nil, "", "", false, true),

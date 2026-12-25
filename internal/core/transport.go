@@ -169,12 +169,14 @@ func NewClient(proxyCfg *ProxyConfig, ipVersion, sourceIP string, timeout time.D
 		activeConns: make(map[net.Conn]struct{}),
 	}
 	c.transport = &http.Transport{
-		DisableKeepAlives:     true, // zero idle sockets lingering after exit
-		MaxIdleConns:          0,
-		TLSHandshakeTimeout:   timeout,
-		ResponseHeaderTimeout: timeout,
-		DialContext:           c.dialContext,
-		DialTLSContext:        c.dialTLSContext,
+		DisableKeepAlives:   true, // zero idle sockets lingering after exit
+		MaxIdleConns:        0,
+		TLSHandshakeTimeout: timeout,
+		// No ResponseHeaderTimeout: the per-request context deadline in
+		// doOnce already bounds header wait, and a transport-level cap
+		// would silently override a longer RequestOptions.Timeout.
+		DialContext:    c.dialContext,
+		DialTLSContext: c.dialTLSContext,
 	}
 	c.httpClient = &http.Client{
 		Transport: c.transport,
@@ -610,9 +612,6 @@ func isSensitiveHeader(k string) bool {
 }
 
 func (c *Client) doOnce(parentCtx context.Context, method, rawURL string, opts RequestOptions, timeout time.Duration, follow bool, maxRedir int) (*Response, error) {
-	ctx, cancel := context.WithTimeout(parentCtx, timeout)
-	defer cancel()
-
 	var observedFamily string
 	trace := &httptrace.ClientTrace{
 		GotConn: func(info httptrace.GotConnInfo) {
@@ -621,7 +620,6 @@ func (c *Client) doOnce(parentCtx context.Context, method, rawURL string, opts R
 			}
 		},
 	}
-	ctx = httptrace.WithClientTrace(ctx, trace)
 
 	curMethod := method
 	curBody := opts.Body
@@ -633,9 +631,18 @@ func (c *Client) doOnce(parentCtx context.Context, method, rawURL string, opts R
 	currentURL := rawURL
 	chain := []string{currentURL}
 	for hop := 0; hop <= maxRedir; hop++ {
-		if err := c.limiter.Acquire(ctx); err != nil {
+		// Queueing for a limiter slot must not consume the per-request
+		// timeout: in a full run most probes queue behind the cap, and
+		// starting the clock before Acquire turned that queue wait into
+		// spurious ERRORs for late (Asia-Pacific) probes. The timeout
+		// starts once the slot is held; the parent watchdog still bounds
+		// the total wait.
+		if err := c.limiter.Acquire(parentCtx); err != nil {
 			return nil, err
 		}
+		ctx, cancel := context.WithTimeout(parentCtx, timeout)
+		defer cancel()
+		ctx = httptrace.WithClientTrace(ctx, trace)
 
 		var bodyReader io.Reader
 		if curBody != "" {

@@ -167,11 +167,24 @@ func EvalDisneyPlus(apiResp, webResp *core.Response) core.Result {
 	return res
 }
 
+// spotifyUnlaunched lists markets where Spotify has not launched (per its
+// published availability list). It is only used to tell a genuine
+// unsupported-region answer apart from a signup-validation failure: a
+// status=320 for a launched market (e.g. US/JP) is the latter, not REGION.
+var spotifyUnlaunched = map[string]bool{
+	"AF": true, "CN": true, "CU": true, "IR": true,
+	"KP": true, "MM": true, "RU": true, "SY": true,
+}
+
 // EvalSpotify parses Spotify public signup eligibility response.
+// is_country_launched is a pointer: absent is not the same as false.
+// A bare status=320 (validation/captcha-style rejection of the incomplete
+// signup form) must never be reported as REGION_BLOCK for a launched
+// market — that false-negatived both US and JP exits.
 func EvalSpotify(resp *core.Response) core.Result {
 	res := core.Result{ID: "spotify", Group: "global", Name: "Spotify"}
 	if resp == nil {
-		res.Status, res.Confidence, res.Detail = core.StatusError, core.ConfidenceLow, "Probe failed"
+		res.Status, res.Confidence, res.Detail = core.StatusError, core.ConfidenceLow, "Network error (request failed)"
 		return res
 	}
 	if resp.Status == 401 || strings.Contains(strings.ToLower(resp.Body), "invalid_key") || strings.Contains(strings.ToLower(resp.Body), "invalid api key") {
@@ -183,10 +196,14 @@ func EvalSpotify(resp *core.Response) core.Result {
 		res.Status, res.Confidence, res.Detail, res.Evidence = core.StatusIPBlocked, core.ConfidenceHigh, "IP blocked (403)", "http=403"
 		return res
 	}
+	if resp.Status == 429 {
+		res.Status, res.Confidence, res.Detail, res.Evidence = core.StatusChallenge, core.ConfidenceMedium, "Rate limited (429)", "http=429"
+		return res
+	}
 	var payload struct {
 		Status            int    `json:"status"`
 		Country           string `json:"country"`
-		IsCountryLaunched bool   `json:"is_country_launched"`
+		IsCountryLaunched *bool  `json:"is_country_launched"`
 	}
 	if err := json.Unmarshal([]byte(resp.Body), &payload); err != nil {
 		res.Status, res.Confidence, res.Detail = core.StatusError, core.ConfidenceLow, fmt.Sprintf("HTTP %d", resp.Status)
@@ -194,17 +211,29 @@ func EvalSpotify(resp *core.Response) core.Result {
 	}
 	reg := core.NormalizeRegion(payload.Country)
 	res.Region = reg
+	launched := "absent"
+	if payload.IsCountryLaunched != nil {
+		launched = fmt.Sprintf("%v", *payload.IsCountryLaunched)
+	}
+	ev := fmt.Sprintf("status=%d; launched=%s; cc=%s", payload.Status, launched, nonEmpty(reg, "?"))
 	switch {
-	case payload.IsCountryLaunched && reg != "":
-		// Launched flag is authoritative; status codes vary by flow (311/310/...)
-		// and a 320+launched contradiction false-negatived JP/US exits.
-		res.Status, res.Confidence, res.Detail, res.Evidence = core.StatusUnlocked, core.ConfidenceHigh, "Signup API unlocked", fmt.Sprintf("status=%d; launched=true; cc=%s", payload.Status, reg)
+	case payload.IsCountryLaunched != nil && *payload.IsCountryLaunched && reg != "":
+		// Launched flag is authoritative; status codes vary by flow.
+		res.Status, res.Confidence, res.Detail, res.Evidence = core.StatusUnlocked, core.ConfidenceHigh, "Signup API unlocked", ev
+	case payload.IsCountryLaunched != nil && !*payload.IsCountryLaunched:
+		res.Status, res.Confidence, res.Detail, res.Evidence = core.StatusRegionBlock, core.ConfidenceHigh, "Country not launched", ev
+	case payload.Status == 311 && reg != "":
+		res.Status, res.Confidence, res.Detail, res.Evidence = core.StatusUnlocked, core.ConfidenceMedium, "Signup API unlocked (311)", ev
+	case payload.Status == 320 && spotifyUnlaunched[reg]:
+		res.Status, res.Confidence, res.Detail, res.Evidence = core.StatusRegionBlock, core.ConfidenceHigh, "Unsupported region (320)", ev
 	case payload.Status == 320:
-		res.Status, res.Confidence, res.Detail, res.Evidence = core.StatusRegionBlock, core.ConfidenceHigh, "Unsupported region (320)", "status=320"
+		// Launched (or unknown) market + 320 = the incomplete-form
+		// validation rejected the probe, not a geo verdict.
+		res.Status, res.Confidence, res.Detail, res.Evidence = core.StatusError, core.ConfidenceLow, "Signup validation rejected probe (320)", ev
 	case payload.Status == 0:
 		res.Status, res.Confidence, res.Detail, res.Evidence = core.StatusError, core.ConfidenceLow, "Unexpected API schema / key rotated", fmt.Sprintf("http=%d", resp.Status)
 	default:
-		res.Status, res.Confidence, res.Detail, res.Evidence = core.StatusError, core.ConfidenceLow, fmt.Sprintf("Unexpected status (%d)", payload.Status), fmt.Sprintf("status=%d", payload.Status)
+		res.Status, res.Confidence, res.Detail, res.Evidence = core.StatusError, core.ConfidenceLow, fmt.Sprintf("Unexpected status (%d)", payload.Status), ev
 	}
 	return res
 }
@@ -312,6 +341,70 @@ func EvalTikTok(resp *core.Response) core.Result {
 	return res
 }
 
+// EvalMax judges the bootstrap + /users/me + web-redirect trio.
+// A redirect to hbomax.com is NOT a geo verdict: the US service rebranded
+// back to HBO Max, so max.com redirects there for US exits too — treating
+// that host as REGION_BLOCK false-negatived a verified US territory.
+// Only explicit geo markers (geo-availability / GateOutOfRegion /
+// "not available in your region" / "uncharted territory") mean REGION.
+func EvalMax(bootResp, meResp, webResp *core.Response) core.Result {
+	res := core.Result{ID: "max", Group: "global", Name: "Max (HBO Max)"}
+	var boot struct {
+		Routing struct {
+			Domain     string `json:"domain"`
+			Tenant     string `json:"tenant"`
+			Env        string `json:"env"`
+			HomeMarket string `json:"homeMarket"`
+		} `json:"routing"`
+	}
+	if bootResp != nil {
+		_ = json.Unmarshal([]byte(bootResp.Body), &boot)
+	}
+	home := core.NormalizeRegion(boot.Routing.HomeMarket)
+	var me struct {
+		Data struct {
+			Attributes struct {
+				CurrentLocationTerritory string `json:"currentLocationTerritory"`
+			} `json:"attributes"`
+		} `json:"data"`
+	}
+	if meResp != nil {
+		_ = json.Unmarshal([]byte(meResp.Body), &me)
+	}
+	reg := core.NormalizeRegion(me.Data.Attributes.CurrentLocationTerritory)
+
+	geo := false
+	loc := ""
+	if webResp != nil {
+		loc = webResp.Headers.Get("Location")
+		hay := strings.ToLower(loc + "\n" + webResp.FinalURL + "\n" + webResp.Body)
+		for _, marker := range []string{"geo-availability", "gateoutofregion", "not available in your region", "not available in your country", "uncharted territory"} {
+			if strings.Contains(hay, marker) {
+				geo = true
+				break
+			}
+		}
+	}
+	ev := fmt.Sprintf("territory=%s; home=%s; loc=%s", nonEmpty(reg, "?"), nonEmpty(home, "?"), nonEmpty(loc, "-"))
+	switch {
+	case geo:
+		res.Status, res.Region, res.Confidence, res.Detail, res.Evidence = core.StatusRegionBlock, nonEmpty(reg, home), core.ConfidenceHigh, "Geo-restricted", ev
+	case reg != "":
+		res.Status, res.Region, res.Confidence, res.Detail, res.Evidence = core.StatusUnlocked, reg, core.ConfidenceHigh, "3-step API unlocked", ev
+	case home != "":
+		res.Status, res.Region, res.Confidence, res.Detail, res.Evidence = core.StatusPartial, home, core.ConfidenceMedium, "Home market routed (territory unverified)", ev
+	case bootResp != nil && (bootResp.Status == 403 || bootResp.Status == 451):
+		res.Status, res.Confidence, res.Detail, res.Evidence = core.StatusIPBlocked, core.ConfidenceMedium, fmt.Sprintf("Bootstrap blocked (%d)", bootResp.Status), ev
+	case bootResp != nil && bootResp.Status == 200:
+		res.Status, res.Confidence, res.Detail, res.Evidence = core.StatusError, core.ConfidenceLow, "Bootstrap schema changed (no routing)", ev
+	case bootResp != nil:
+		res.Status, res.Confidence, res.Detail, res.Evidence = core.StatusError, core.ConfidenceLow, fmt.Sprintf("Bootstrap HTTP %d", bootResp.Status), ev
+	default:
+		res.Status, res.Confidence, res.Detail, res.Evidence = core.StatusError, core.ConfidenceLow, "Network error (bootstrap failed)", ev
+	}
+	return res
+}
+
 func globalProbes() []core.Probe {
 	return []core.Probe{
 		{
@@ -384,8 +477,17 @@ func globalProbes() []core.Probe {
 			Run: func(ctx context.Context, client *core.Client) core.Result {
 				start := time.Now()
 				// Uses Spotify's public web signup form client key (not a private secret).
-				body := fmt.Sprintf("birth_day=15&birth_month=06&birth_year=1998&collect_personal_info=undefined&creation_flow=&creation_point=https%%3A%%2F%%2Fwww.spotify.com%%2F&displayname=vx_%s&gender=neutral&iagree=1&key=a1e486e2729f46d6bb368d6b2bcda326&platform=www&referrer=&send-email=0&thirdpartyemail=0&identifier_token=%s", randomHex(4), randomB64(12))
-				resp, _ := client.Post(ctx, "https://spclient.wg.spotify.com/signup/public/v1/account", "application/x-www-form-urlencoded", body, map[string]string{"Cache-Control": "no-cache"})
+				body := fmt.Sprintf("birth_day=15&birth_month=06&birth_year=1998&collect_personal_info=undefined&creation_flow=&creation_point=https%%3A%%2F%%2Fwww.spotify.com%%2F&displayname=vx_%s&gender=neutral&iagree=1&key=a1e486e2729f46d6bb368d6b2bcda326&platform=www&referrer=&send-email=0&thirdpartyemail=0&identifier_token=%s", randomHex(4), randomB64(24))
+				hdr := map[string]string{
+					"Cache-Control": "no-cache",
+					"Accept":        "application/json",
+					"Origin":        "https://www.spotify.com",
+					"Referer":       "https://www.spotify.com/",
+				}
+				resp, _ := client.Post(ctx, "https://spclient.wg.spotify.com/signup/public/v1/account", "application/x-www-form-urlencoded", body, hdr)
+				if resp == nil && ctx.Err() == nil {
+					resp, _ = client.Post(ctx, "https://spclient.wg.spotify.com/signup/public/v1/account", "application/x-www-form-urlencoded", body, hdr)
+				}
 				r := EvalSpotify(resp)
 				r.LatencyMs = time.Since(start).Milliseconds()
 				return r
@@ -403,8 +505,15 @@ func globalProbes() []core.Probe {
 				}
 				res := core.Result{ID: "max", Group: "global", Name: "Max (HBO Max)"}
 				r1, err := client.Get(ctx, "https://default.any-any.prd.api.max.com/token?realm=bolt&deviceId="+deviceID, hdr)
+				if (err != nil || r1 == nil) && ctx.Err() == nil {
+					r1, err = client.Get(ctx, "https://default.any-any.prd.api.max.com/token?realm=bolt&deviceId="+deviceID, hdr)
+				}
 				if err != nil || r1 == nil {
-					res.Status, res.Confidence, res.Detail, res.LatencyMs = core.StatusError, core.ConfidenceLow, "Probe failed", time.Since(start).Milliseconds()
+					res.Status, res.Confidence, res.Detail, res.LatencyMs = core.StatusError, core.ConfidenceLow, "Network error (token request failed)", time.Since(start).Milliseconds()
+					return res
+				}
+				if r1.Status == 403 || r1.Status == 451 {
+					res.Status, res.Confidence, res.Detail, res.Evidence, res.LatencyMs = core.StatusIPBlocked, core.ConfidenceMedium, fmt.Sprintf("Token blocked (%d)", r1.Status), fmt.Sprintf("http=%d", r1.Status), time.Since(start).Milliseconds()
 					return res
 				}
 				var tok struct {
@@ -425,10 +534,9 @@ func globalProbes() []core.Probe {
 				}
 				authHdr["Cookie"] = "st=" + tok.Data.Attributes.Token
 
-				r2, err := client.Post(ctx, "https://default.any-any.prd.api.max.com/session-context/headwaiter/v1/bootstrap", "application/json", "{}", authHdr)
-				if err != nil || r2 == nil {
-					res.Status, res.Confidence, res.Detail, res.LatencyMs = core.StatusError, core.ConfidenceLow, "Bootstrap failed", time.Since(start).Milliseconds()
-					return res
+				r2, _ := client.Post(ctx, "https://default.any-any.prd.api.max.com/session-context/headwaiter/v1/bootstrap", "application/json", "{}", authHdr)
+				if r2 == nil && ctx.Err() == nil {
+					r2, _ = client.Post(ctx, "https://default.any-any.prd.api.max.com/session-context/headwaiter/v1/bootstrap", "application/json", "{}", authHdr)
 				}
 				var boot struct {
 					Routing struct {
@@ -438,35 +546,17 @@ func globalProbes() []core.Probe {
 						HomeMarket string `json:"homeMarket"`
 					} `json:"routing"`
 				}
-				_ = json.Unmarshal([]byte(r2.Body), &boot)
-				if boot.Routing.Domain == "" || boot.Routing.HomeMarket == "" {
-					res.Status, res.Confidence, res.Detail, res.LatencyMs = core.StatusRegionBlock, core.ConfidenceHigh, "No home market", time.Since(start).Milliseconds()
-					return res
+				if r2 != nil {
+					_ = json.Unmarshal([]byte(r2.Body), &boot)
 				}
-				meURL := fmt.Sprintf("https://default.%s-%s.%s.%s/users/me", boot.Routing.Tenant, boot.Routing.HomeMarket, boot.Routing.Env, boot.Routing.Domain)
-				r3, _ := client.Get(ctx, meURL, authHdr)
-				var me struct {
-					Data struct {
-						Attributes struct {
-							CurrentLocationTerritory string `json:"currentLocationTerritory"`
-						} `json:"attributes"`
-					} `json:"data"`
+				var r3 *core.Response
+				if boot.Routing.Domain != "" && boot.Routing.Tenant != "" && boot.Routing.Env != "" && boot.Routing.HomeMarket != "" {
+					meURL := fmt.Sprintf("https://default.%s-%s.%s.%s/users/me", boot.Routing.Tenant, boot.Routing.HomeMarket, boot.Routing.Env, boot.Routing.Domain)
+					r3, _ = client.Get(ctx, meURL, authHdr)
 				}
-				if r3 != nil {
-					_ = json.Unmarshal([]byte(r3.Body), &me)
-				}
-				reg := core.NormalizeRegion(me.Data.Attributes.CurrentLocationTerritory)
 				r4, _ := client.Do(ctx, "https://www.max.com/", core.RequestOptions{FollowRedirects: core.BoolPtr(false)})
-				loc := ""
-				if r4 != nil {
-					loc = strings.ToLower(r4.Headers.Get("Location"))
-				}
-				res.Region, res.LatencyMs = reg, time.Since(start).Milliseconds()
-				if reg == "" || strings.Contains(loc, "hbomax.com") || strings.Contains(loc, "geo-availability") {
-					res.Status, res.Confidence, res.Detail = core.StatusRegionBlock, core.ConfidenceHigh, "Geo-restricted"
-					return res
-				}
-				res.Status, res.Confidence, res.Detail, res.Evidence = core.StatusUnlocked, core.ConfidenceHigh, "3-step API unlocked", "territory="+reg
+				res = EvalMax(r2, r3, r4)
+				res.LatencyMs = time.Since(start).Milliseconds()
 				return res
 			},
 		},
